@@ -1,0 +1,26 @@
+C4Component
+    title Critical Payment Processing Components
+
+    Container_Boundary(server, "Express Server") {
+        Component(api, "Bridge Ingestion API", "Express route", "Accepts packet upload and creates a BridgeUpload")
+        Component(packet, "Packet Management", "Service", "Validates packet envelope and delivery metadata")
+        Component(idempotency, "Idempotency Service", "Service", "Claims ciphertext SHA-256 hash in Redis")
+        Component(crypto, "Cryptography Service", "Service", "RSA/AES decryption and Ed25519 verification")
+        Component(validation, "Validation Service", "Service", "Checks freshness, accounts, amount, nonce, and replay state")
+        Component(settlement, "Settlement Service", "Service", "Performs atomic debit and credit")
+        Component(transaction, "Transaction Service", "Service", "Persists final transaction outcome")
+        Component(realtime, "Realtime Service", "Socket.IO", "Publishes processing and settlement state")
+    }
+
+    ContainerDb(mongo, "MongoDB", "Replica set", "Durable source of truth")
+    ContainerDb(redis, "Redis", "Cache and coordination", "Distributed duplicate claims")
+
+    Rel(api, packet, "Passes mesh packet")
+    Rel(packet, idempotency, "Sends ciphertext hash")
+    Rel(idempotency, redis, "Claims hash")
+    Rel(packet, crypto, "Decrypts and verifies")
+    Rel(crypto, validation, "Passes verified instruction")
+    Rel(validation, settlement, "Passes valid instruction")
+    Rel(settlement, mongo, "Atomic balance and transaction update")
+    Rel(settlement, transaction, "Creates outcome")
+    Rel(transaction, realtime, "Publishes outcome")

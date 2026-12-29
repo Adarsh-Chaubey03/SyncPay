@@ -1,0 +1,12 @@
+C4Context
+    title SyncPay System Context
+
+    Person(sender, "Sender", "Creates and queues an offline payment instruction")
+    Person(receiver, "Receiver", "Account recipient and status viewer")
+    Person(operator, "System Operator", "Monitors mesh and backend outcomes")
+
+    System(syncpay, "SyncPay", "Offline-first UPI-inspired payment simulation")
+
+    Rel(sender, syncpay, "Creates payments and views status")
+    Rel(syncpay, receiver, "Reports final settlement outcome")
+    Rel(operator, syncpay, "Monitors devices, uploads, and transactions")

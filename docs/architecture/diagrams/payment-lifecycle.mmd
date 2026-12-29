@@ -1,0 +1,44 @@
+sequenceDiagram
+    actor Sender
+    participant Client as Sender Client
+    participant Queue as Offline Queue
+    participant Relays as Mesh Relays
+    participant Bridge as Bridge Device
+    participant API as Express Ingestion
+    participant Redis
+    participant Crypto as Crypto and Validation
+    participant Mongo as MongoDB
+    participant Dashboard as React Dashboard
+
+    Sender->>Client: Enter payment
+    Client->>Client: Create canonical instruction
+    Client->>Client: Ed25519 sign instruction
+    Client->>Client: Generate AES-256-GCM key and IV
+    Client->>Client: Encrypt instruction and RSA-OAEP wrap AES key
+    Client->>Queue: Store MeshPacket
+    Queue-->>Client: QUEUED
+    Client->>Relays: Inject packet
+    Relays->>Relays: Gossip copies; decrement TTL
+    Relays->>Bridge: Deliver held packet
+    Bridge->>API: Upload packet
+    API-->>Bridge: Transport acknowledgement
+    API->>Mongo: Record BridgeUpload
+    API->>Crypto: Hash ciphertext
+    Crypto->>Redis: Claim SHA-256 hash
+    alt Duplicate
+        Redis-->>Crypto: Claim denied
+        Crypto-->>API: DUPLICATE
+    else First delivery
+        Redis-->>Crypto: Claim granted
+        Crypto->>Crypto: RSA decrypt and AES-GCM authenticate
+        Crypto->>Crypto: Verify Ed25519 signature
+        Crypto->>Crypto: Validate freshness and replay constraints
+        alt Invalid
+            Crypto-->>API: Reject with reason
+        else Valid
+            Crypto->>Mongo: Atomic debit and credit
+            Mongo-->>Crypto: Transaction created
+            Crypto-->>API: SETTLED
+        end
+    end
+    API-->>Dashboard: Processing outcome

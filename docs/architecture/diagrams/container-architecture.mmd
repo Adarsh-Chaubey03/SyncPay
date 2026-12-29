@@ -1,0 +1,17 @@
+C4Container
+    title SyncPay Container Architecture
+
+    Person(user, "User", "Sender or receiver")
+
+    Container_Boundary(syncpay, "SyncPay") {
+        Container(client, "React Client", "React, TypeScript, Tailwind CSS, shadcn/ui", "Payment UI, local queue, mesh view, account and transaction dashboard")
+        Container(server, "Express API", "Node.js, Express, TypeScript", "Ingestion, validation, crypto, settlement, account and transaction services")
+        ContainerDb(mongo, "MongoDB", "MongoDB replica set", "Durable accounts, instructions, packets, uploads, transactions")
+        ContainerDb(redis, "Redis", "Redis", "Distributed idempotency claims and short-lived coordination")
+    }
+
+    Rel(user, client, "Uses")
+    Rel(client, server, "REST/JSON")
+    Rel(client, server, "Socket.IO updates")
+    Rel(server, mongo, "MongoDB transactions and queries")
+    Rel(server, redis, "SETNX-style duplicate claims")
