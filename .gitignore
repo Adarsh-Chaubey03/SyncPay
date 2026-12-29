@@ -16,6 +16,7 @@ apps/**/.env.*
 # Build outputs
 dist/
 build/
+*.tsbuildinfo
 
 # Logs
 *.log
