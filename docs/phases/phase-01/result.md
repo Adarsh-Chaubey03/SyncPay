@@ -2,7 +2,7 @@
 
 ## Phase Name and Status
 
-**Phase:** Requirements, Problem Analysis, and System Architecture  
+**Phase:** Requirements, Problem Analysis, and System Architecture
 **Status:** Complete
 
 ## Summary of Work Completed
@@ -102,9 +102,7 @@ Meaningful local commits completed during Phase 1:
 2. `c41cd69 docs: document system requirements`
 3. `90c4fad docs: establish system architecture`
 4. `fb9e0f9 docs: document security model`
-5. `docs: finalize phase one` — final Phase 1 summary and report commit
-
-The exact hash for commit 5 is added to Git history after this report is committed.
+5. `f96d743 docs: finalize phase one` — final Phase 1 summary and report commit
 
 ## Outstanding Issues or Blockers
 
