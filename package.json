@@ -9,7 +9,7 @@
     "lint": "pnpm --recursive lint",
     "format": "prettier --write apps packages .github/workflows docker-compose.yml README.md CONTRIBUTING.md docs/development",
     "format:check": "prettier --check apps packages .github/workflows docker-compose.yml README.md CONTRIBUTING.md docs/development",
-    "typecheck": "pnpm --recursive typecheck",
+    "typecheck": "pnpm --filter @syncpay/shared build && pnpm --recursive typecheck",
     "test": "pnpm --recursive test"
   },
   "devDependencies": {
