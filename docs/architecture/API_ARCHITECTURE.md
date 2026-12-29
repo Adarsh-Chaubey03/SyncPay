@@ -1,6 +1,6 @@
 # SyncPay Planned API Architecture
 
-The formal OpenAPI specification is deferred to Phase 3. This document defines the conceptual routes only.
+The formal contract is defined in [the OpenAPI 3.1 specification](../openapi/openapi.yaml). This document retains the conceptual routes; Phase 3 does not implement their business operations.
 
 | Area | Method | Proposed route | Purpose |
 |---|---|---|---|
