@@ -1,13 +1,14 @@
 {
   "name": "syncpay",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@10.20.0",
   "scripts": {
     "dev": "pnpm --parallel --filter @syncpay/client --filter @syncpay/server dev",
     "build": "pnpm --filter @syncpay/shared build && pnpm --filter @syncpay/client build && pnpm --filter @syncpay/server build",
     "lint": "pnpm --recursive lint",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format": "prettier --write apps packages .github/workflows docker-compose.yml README.md CONTRIBUTING.md docs/development",
+    "format:check": "prettier --check apps packages .github/workflows docker-compose.yml README.md CONTRIBUTING.md docs/development",
     "typecheck": "pnpm --recursive typecheck",
     "test": "pnpm --recursive test"
   },
