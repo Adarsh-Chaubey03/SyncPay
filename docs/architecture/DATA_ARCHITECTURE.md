@@ -15,9 +15,9 @@ No plain-text authentication secret or private key belongs in this entity.
 ### Account
 
 - **Purpose:** Holds the simulated monetary balance for settlement.
-- **Important fields:** account/VPA ID, owner ID, exact decimal balance, status, version.
+- **Important fields:** account/VPA ID, owner ID, integer minor-unit balance, status.
 - **Relationships:** Sender and receiver accounts are referenced by transactions.
-- **Constraints:** Balance must remain non-negative and settlement must use exact decimal arithmetic.
+- **Constraints:** Balance must remain non-negative and settlement must use integer minor units without floating-point arithmetic.
 - **Indexes:** unique account/VPA ID; owner ID.
 
 ### Device
@@ -25,8 +25,8 @@ No plain-text authentication secret or private key belongs in this entity.
 - **Purpose:** Represents a sender, relay, or bridge node.
 - **Important fields:** device ID, public identity key, bridge capability, status, registration time, last seen time.
 - **Relationships:** Holds local mesh packets and may submit bridge uploads.
-- **Constraints:** Device ID is unique; private signing keys remain on the device.
-- **Indexes:** unique device ID; status/bridge capability for queries.
+- **Constraints:** Device ID is unique within its owner scope; private signing keys remain on the device.
+- **Indexes:** unique owner + device ID; status/bridge capability for queries.
 
 ### PaymentInstruction
 
@@ -58,7 +58,7 @@ No plain-text authentication secret or private key belongs in this entity.
 - **Important fields:** SHA-256 ciphertext hash, processing state, instruction/transaction ID, first claim time, outcome, expiry time.
 - **Relationships:** references the MeshPacket and optional Transaction.
 - **Constraints:** ciphertext hash is unique.
-- **Indexes:** unique hash; expiry time.
+- **Indexes:** unique hash; expiry-time scan. Expiry is not replay protection and does not use a TTL deletion index.
 
 ### BridgeUpload
 

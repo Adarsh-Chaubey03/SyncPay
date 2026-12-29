@@ -7,9 +7,9 @@
     "dev": "pnpm --parallel --filter @syncpay/client --filter @syncpay/server dev",
     "build": "pnpm --filter @syncpay/shared build && pnpm --filter @syncpay/client build && pnpm --filter @syncpay/server build",
     "lint": "pnpm --recursive lint",
-    "format": "prettier --write apps packages .github/workflows docker-compose.yml README.md CONTRIBUTING.md docs/development",
-    "format:check": "prettier --check apps packages .github/workflows docker-compose.yml README.md CONTRIBUTING.md docs/development",
-    "typecheck": "pnpm --recursive typecheck",
+    "format": "prettier --write apps packages .github/workflows docker-compose.yml README.md CONTRIBUTING.md docs/development docs/architecture/API_SPECIFICATION.md docs/architecture/DATABASE_DESIGN.md docs/architecture/PAYMENT_STATE_MACHINES.md docs/architecture/DATA_ARCHITECTURE.md docs/phases/phase-03 docs/openapi/openapi.yaml",
+    "format:check": "prettier --check apps packages .github/workflows docker-compose.yml README.md CONTRIBUTING.md docs/development docs/architecture/API_SPECIFICATION.md docs/architecture/DATABASE_DESIGN.md docs/architecture/PAYMENT_STATE_MACHINES.md docs/architecture/DATA_ARCHITECTURE.md docs/phases/phase-03 docs/openapi/openapi.yaml",
+    "typecheck": "pnpm --filter @syncpay/shared build && pnpm --recursive typecheck",
     "test": "pnpm --recursive test"
   },
   "devDependencies": {
