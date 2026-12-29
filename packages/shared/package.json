@@ -13,7 +13,7 @@
     "build": "tsc -p tsconfig.json",
     "lint": "eslint src",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "echo \"Shared package has no tests in Phase 2\""
+    "test": "echo \"Shared contract exports are covered by @syncpay/server tests/contracts.test.ts\""
   },
   "devDependencies": {
     "typescript": "^5.9.3"
