@@ -2,7 +2,7 @@
 
 ## Phase Name and Status
 
-**Phase:** Project Foundation and Engineering Setup  
+**Phase:** Project Foundation and Engineering Setup
 **Status:** Complete with Docker runtime verification blocked
 
 ## Summary of Work Completed
@@ -96,9 +96,8 @@ Phase 2 commits:
 1. `58be0e3 chore: initialize monorepo`
 2. `4a73458 chore: setup local infrastructure`
 3. `a87e8ed test: establish testing baseline`
-4. `docs: complete phase two` — final Phase 2 documentation commit
-
-The exact hash for commit 4 will be added after the documentation commit succeeds.
+4. `c9dd499 docs: complete phase two` — final Phase 2 documentation commit
+5. `docs: record phase history` — final report and formatting cleanup
 
 ## Known Issues or Blockers
 
