@@ -57,7 +57,9 @@ describe('Mongoose schemas', () => {
       ownerId: objectId(),
       publicKeyMetadata: {
         algorithm: 'Ed25519',
+        keyId: 'ed25519-key-1',
         fingerprint: 'invalid',
+        publicKeyPem: '-----BEGIN PUBLIC KEY-----',
         registeredAt: new Date(),
       },
     });
@@ -68,6 +70,9 @@ describe('Mongoose schemas', () => {
       }),
     });
     expect(DeviceModel.schema.path('ownerId').options.ref).toBe('User');
+    expect(DeviceModel.schema.path('privateKey')).toBeUndefined();
+    expect(PaymentInstructionModel.schema.path('privateKey')).toBeUndefined();
+    expect(MeshPacketModel.schema.path('privateKey')).toBeUndefined();
   });
 
   it('rejects invalid instruction amounts and self-transfers', async () => {
@@ -175,7 +180,7 @@ describe('durable index definitions', () => {
     [AccountModel, 'account_vpa_unique'],
     [DeviceModel, 'device_owner_device_unique'],
     [PaymentInstructionModel, 'payment_instruction_id_unique'],
-    [PaymentInstructionModel, 'payment_instruction_nonce_unique'],
+    [PaymentInstructionModel, 'payment_instruction_device_nonce_unique'],
     [MeshPacketModel, 'mesh_packet_id_unique'],
     [TransactionModel, 'transaction_id_unique'],
     [TransactionModel, 'transaction_instruction_unique'],

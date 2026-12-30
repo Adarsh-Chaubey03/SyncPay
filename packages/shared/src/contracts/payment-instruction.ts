@@ -2,6 +2,14 @@ import type { CurrencyCode, IsoDateTime, ResourceId } from './common.js';
 
 export type PaymentInstructionStatus = 'CREATED' | 'SIGNED' | 'ENCRYPTED' | 'QUEUED' | 'DISCARDED';
 
+export type InstructionSigningMetadata = {
+  signingDeviceId: ResourceId;
+  signatureBase64: string;
+  signedAt: IsoDateTime;
+  signingKeyId: string;
+  canonicalizationVersion: 1;
+};
+
 export type PaymentInstruction = {
   instructionId: ResourceId;
   senderAccountId: ResourceId;
@@ -11,6 +19,7 @@ export type PaymentInstruction = {
   nonce: string;
   status: PaymentInstructionStatus;
   expiresAt: IsoDateTime;
+  signing?: InstructionSigningMetadata;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
 };

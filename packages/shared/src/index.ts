@@ -2,6 +2,7 @@ export * from './contracts/account.js';
 export * from './contracts/api.js';
 export * from './contracts/bridge-upload.js';
 export * from './contracts/common.js';
+export * from './contracts/crypto.js';
 export * from './contracts/device.js';
 export * from './contracts/idempotency.js';
 export * from './contracts/mesh-packet.js';

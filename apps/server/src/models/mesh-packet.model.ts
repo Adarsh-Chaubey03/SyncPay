@@ -1,6 +1,29 @@
 import { model, Schema, type InferSchemaType } from 'mongoose';
 import type { MeshPacketStatus } from '@syncpay/shared';
 
+const encryptedEnvelopeSchema = new Schema(
+  {
+    envelopeVersion: { type: Number, enum: [1], required: true },
+    asymAlgorithm: { type: String, enum: ['RSA-OAEP-256'], required: true },
+    symAlgorithm: { type: String, enum: ['AES-256-GCM'], required: true },
+    rsaKeyId: { type: String, required: true, trim: true, minlength: 1, maxlength: 128 },
+    encryptedAesKeyBase64: { type: String, required: true },
+    ivBase64: { type: String, required: true },
+    ciphertextBase64: { type: String, required: true, maxlength: 87380 },
+    authTagBase64: { type: String, required: true },
+    canonicalizationVersion: { type: Number, enum: [1], required: true },
+  },
+  { _id: false },
+);
+
+const envelopeFingerprintSchema = new Schema(
+  {
+    algorithm: { type: String, enum: ['SHA-256'], required: true },
+    value: { type: String, required: true, match: /^[a-fA-F0-9]{64}$/ },
+  },
+  { _id: false },
+);
+
 const meshPacketSchema = new Schema(
   {
     packetId: { type: String, required: true, trim: true, minlength: 1 },
@@ -10,6 +33,8 @@ const meshPacketSchema = new Schema(
       required: true,
     },
     ciphertextHash: { type: String, required: true, match: /^[a-fA-F0-9]{64}$/ },
+    encryptedEnvelope: { type: encryptedEnvelopeSchema, required: false },
+    envelopeFingerprint: { type: envelopeFingerprintSchema, required: false },
     hopCount: {
       type: Number,
       required: true,

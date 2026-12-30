@@ -6,6 +6,9 @@ const envSchema = z.object({
   MONGODB_URI: z.string().min(1).default('mongodb://localhost:27017/syncpay'),
   REDIS_URL: z.string().min(1).default('redis://localhost:6379'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('debug'),
+  SYNC_PAY_RSA_PRIVATE_KEY_PEM: z.string().optional(),
+  SYNC_PAY_RSA_PUBLIC_KEY_PEM: z.string().optional(),
+  SYNC_PAY_RSA_KEY_ID: z.string().trim().min(1).default('syncpay-rsa-dev-1'),
 });
 
 export type ServerEnvironment = z.infer<typeof envSchema>;

@@ -5,7 +5,9 @@ export type PublicKeyAlgorithm = 'Ed25519';
 
 export type PublicKeyMetadata = {
   algorithm: PublicKeyAlgorithm;
+  keyId: string;
   fingerprint: string;
+  publicKeyPem: string;
   registeredAt: IsoDateTime;
 };
 
@@ -22,6 +24,7 @@ export type Device = {
 
 export type RegisterDeviceRequest = {
   deviceId: ResourceId;
+  ownerUserId: ResourceId;
   bridgeEnabled: boolean;
   publicKeyMetadata?: Omit<PublicKeyMetadata, 'registeredAt'>;
 };

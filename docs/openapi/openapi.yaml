@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SyncPay API
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Contract-only HTTP surface for the SyncPay payment simulation. No business
     endpoints or authentication operations are implemented by this specification.
@@ -19,6 +19,37 @@ tags:
   - name: Bridge
   - name: Health
 paths:
+  /api/crypto/rsa-public-key:
+    get:
+      tags: [Devices]
+      operationId: getRsaPublicKey
+      summary: Get the backend RSA-OAEP public key
+      security: []
+      responses:
+        '200':
+          description: Active RSA public key metadata
+  /api/payments/process:
+    post:
+      tags: [Payments]
+      operationId: processSignedEncryptedPayment
+      summary: Verify and durably accept a signed encrypted payment instruction
+      description: Receipt means cryptographic verification and nonce consumption, not settlement.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProcessPaymentRequest'
+      responses:
+        '202':
+          description: Instruction verified and persisted
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
   /api/auth/sessions:
     post:
       tags: [Authentication]
@@ -603,12 +634,79 @@ components:
     RegisterDeviceRequest:
       type: object
       additionalProperties: false
-      required: [deviceId, bridgeEnabled]
+      required: [deviceId, ownerUserId, bridgeEnabled, publicKeyPem, keyId]
       properties:
         deviceId:
           type: string
           minLength: 1
           maxLength: 128
+        ownerUserId:
+          type: string
+          minLength: 1
+        publicKeyPem:
+          type: string
+          minLength: 1
+          maxLength: 16384
+        keyId:
+          type: string
+          minLength: 1
+          maxLength: 128
+    ProcessPaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [envelope, fingerprint]
+      properties:
+        envelope:
+          $ref: '#/components/schemas/EncryptedEnvelope'
+        fingerprint:
+          $ref: '#/components/schemas/EnvelopeFingerprint'
+    EncryptedEnvelope:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          envelopeVersion,
+          asymAlgorithm,
+          symAlgorithm,
+          rsaKeyId,
+          encryptedAesKeyBase64,
+          ivBase64,
+          ciphertextBase64,
+          authTagBase64,
+          canonicalizationVersion,
+        ]
+      properties:
+        envelopeVersion:
+          const: 1
+        asymAlgorithm:
+          const: RSA-OAEP-256
+        symAlgorithm:
+          const: AES-256-GCM
+        rsaKeyId:
+          type: string
+          minLength: 1
+          maxLength: 128
+        encryptedAesKeyBase64:
+          type: string
+        ivBase64:
+          type: string
+        ciphertextBase64:
+          type: string
+          maxLength: 87400
+        authTagBase64:
+          type: string
+        canonicalizationVersion:
+          const: 1
+    EnvelopeFingerprint:
+      type: object
+      additionalProperties: false
+      required: [algorithm, value]
+      properties:
+        algorithm:
+          const: SHA-256
+        value:
+          type: string
+          pattern: '^[a-fA-F0-9]{64}$'
         bridgeEnabled:
           type: boolean
         publicKeyMetadata:

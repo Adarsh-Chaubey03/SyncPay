@@ -1,4 +1,5 @@
 import type { IsoDateTime, ResourceId } from './common.js';
+import type { EncryptedEnvelope, EnvelopeFingerprint } from './crypto.js';
 
 export type MeshPacketStatus =
   | 'INJECTED'
@@ -14,6 +15,8 @@ export type MeshPacket = {
   packetId: ResourceId;
   instructionId: ResourceId;
   ciphertextHash: string;
+  encryptedEnvelope?: EncryptedEnvelope;
+  envelopeFingerprint?: EnvelopeFingerprint;
   hopCount: number;
   ttlRemaining: number;
   status: MeshPacketStatus;
