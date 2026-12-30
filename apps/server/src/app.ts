@@ -7,9 +7,9 @@ import { loadEnvironment } from './config/env.js';
 import { loadRsaKeyManager } from './crypto/rsa-key-manager.js';
 import { createCryptoRouter } from './routes/crypto.js';
 
-export function createApp() {
+export function createApp(input: NodeJS.ProcessEnv = process.env) {
   const app = express();
-  const env = loadEnvironment();
+  const env = loadEnvironment(input);
   const rsaKeys = loadRsaKeyManager(env);
 
   app.disable('x-powered-by');
