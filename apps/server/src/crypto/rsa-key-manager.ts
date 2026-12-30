@@ -14,8 +14,7 @@ export type RsaKeyManager = {
 };
 
 export function loadRsaKeyManager(env: ServerEnvironment): RsaKeyManager {
-  let privateKey: KeyObject | undefined;
-  let publicKey: KeyObject | undefined;
+  let privateKey: KeyObject;
 
   if (env.SYNC_PAY_RSA_PRIVATE_KEY_PEM) {
     privateKey = createPrivateKey(env.SYNC_PAY_RSA_PRIVATE_KEY_PEM);
@@ -30,10 +29,28 @@ export function loadRsaKeyManager(env: ServerEnvironment): RsaKeyManager {
     throw new Error('SYNC_PAY_RSA_PRIVATE_KEY_PEM is required in production');
   }
 
-  if (env.SYNC_PAY_RSA_PUBLIC_KEY_PEM) {
-    publicKey = createPublicKey(env.SYNC_PAY_RSA_PUBLIC_KEY_PEM);
-  } else {
-    publicKey = createPublicKey(privateKey);
+  const derivedPublicKey = createPublicKey(privateKey);
+  if (
+    derivedPublicKey.asymmetricKeyType !== 'rsa' ||
+    derivedPublicKey.asymmetricKeyDetails?.modulusLength !== 2048
+  ) {
+    throw new Error('SYNC_PAY_RSA_PRIVATE_KEY_PEM must be an RSA-2048 key');
+  }
+
+  const publicKey = env.SYNC_PAY_RSA_PUBLIC_KEY_PEM
+    ? createPublicKey(env.SYNC_PAY_RSA_PUBLIC_KEY_PEM)
+    : derivedPublicKey;
+  if (
+    publicKey.asymmetricKeyType !== 'rsa' ||
+    publicKey.asymmetricKeyDetails?.modulusLength !== 2048
+  ) {
+    throw new Error('SYNC_PAY_RSA_PUBLIC_KEY_PEM must be an RSA-2048 key');
+  }
+
+  const derivedDer = derivedPublicKey.export({ type: 'spki', format: 'der' });
+  const configuredDer = publicKey.export({ type: 'spki', format: 'der' });
+  if (!derivedDer.equals(configuredDer)) {
+    throw new Error('SYNC_PAY_RSA_PUBLIC_KEY_PEM does not match the configured private key');
   }
 
   return {
