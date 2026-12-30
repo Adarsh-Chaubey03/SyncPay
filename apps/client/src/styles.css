@@ -16,10 +16,17 @@ body {
 
 .app-shell {
   min-height: 100vh;
-  display: grid;
-  place-items: center;
+  max-width: 1100px;
+  margin: 0 auto;
   padding: 2rem;
-  text-align: center;
+}
+
+.app-header,
+.queue-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
 }
 
 .app-shell h1 {
@@ -28,6 +35,188 @@ body {
 }
 
 .eyebrow,
-.workspace-status {
+.config-status,
+.empty {
   color: #64748b;
+}
+
+.connectivity {
+  border-radius: 999px;
+  padding: 0.5rem 0.75rem;
+  font-weight: 700;
+}
+
+.connectivity.online {
+  color: #166534;
+  background: #dcfce7;
+}
+
+.connectivity.offline {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.notice {
+  margin: 1rem 0;
+  border-left: 4px solid #2563eb;
+  background: #eff6ff;
+  padding: 1rem;
+  border-radius: 0.5rem;
+}
+
+.dashboard {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.7fr) minmax(320px, 1.3fr);
+  gap: 1rem;
+}
+
+.card {
+  background: white;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 0.05);
+}
+
+.card h2 {
+  margin-top: 0;
+}
+
+label {
+  display: grid;
+  gap: 0.35rem;
+  margin-bottom: 0.85rem;
+  font-weight: 650;
+}
+
+input,
+select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  background: white;
+  color: #172033;
+}
+
+button {
+  border: 0;
+  border-radius: 0.5rem;
+  background: #2563eb;
+  color: white;
+  padding: 0.75rem 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button.secondary {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+button.danger {
+  background: #dc2626;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.field-error,
+.error {
+  color: #b91c1c;
+}
+
+.success {
+  margin-top: 1rem;
+  border: 1px solid #86efac;
+  border-radius: 0.5rem;
+  background: #f0fdf4;
+  padding: 0.75rem;
+}
+
+.queue-card {
+  margin-top: 1rem;
+}
+
+.packet-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.7fr) 1.3fr;
+  gap: 1rem;
+}
+
+.packet-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.packet-list li {
+  margin-bottom: 0.5rem;
+}
+
+.packet-list button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  background: #f1f5f9;
+  color: #1e293b;
+  text-align: left;
+}
+
+.packet-status {
+  color: #2563eb;
+}
+
+.packet-details {
+  border-left: 1px solid #e2e8f0;
+  padding-left: 1rem;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.35fr) 1fr;
+  gap: 0.5rem 1rem;
+}
+
+dt {
+  font-weight: 700;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.fingerprint {
+  font-family: monospace;
+  font-size: 0.8rem;
+}
+
+@media (max-width: 760px) {
+  .app-shell {
+    padding: 1rem;
+  }
+
+  .dashboard,
+  .packet-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .packet-details {
+    border-left: 0;
+    border-top: 1px solid #e2e8f0;
+    padding: 1rem 0 0;
+  }
+
+  dl {
+    grid-template-columns: 1fr;
+  }
 }

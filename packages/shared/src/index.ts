@@ -11,6 +11,40 @@ export * from './contracts/transaction.js';
 export * from './contracts/user.js';
 export * from './state-machines.js';
 
+export type LocalPacketStatus =
+  | 'QUEUED'
+  | 'TRANSMISSION_PENDING'
+  | 'UPLOAD_FAILED'
+  | 'UPLOAD_ACKNOWLEDGED'
+  | 'TTL_EXPIRED'
+  | 'DISCARDED';
+
+export type LocalPaymentInstructionStatus =
+  'CREATED' | 'SIGNED' | 'ENCRYPTED' | 'QUEUED' | 'DISCARDED';
+
+export type OfflineQueuedPacket = {
+  packetId: string;
+  instructionId: string;
+  ciphertextHash: string;
+  encryptedEnvelope: import('./contracts/crypto.js').EncryptedEnvelope;
+  envelopeFingerprint: import('./contracts/crypto.js').EnvelopeFingerprint;
+  hopCount: number;
+  ttlRemaining: number;
+  status: LocalPacketStatus;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+};
+
+export type LocalPaymentLifecycle = {
+  instructionId: string;
+  status: LocalPaymentInstructionStatus;
+  packetId?: string;
+  packetStatus?: LocalPacketStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type WorkspacePackageVersion = {
   name: '@syncpay/shared';
   version: '0.0.0';

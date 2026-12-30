@@ -35,6 +35,13 @@ export function canonicalizeInstruction(instruction: CanonicalPaymentInstruction
   if (instruction.canonicalizationVersion !== 1)
     throw new Error('UNSUPPORTED_CANONICALIZATION_VERSION');
   if (
+    !instruction.instructionId ||
+    !instruction.senderAccountId ||
+    !instruction.recipientAccountId ||
+    instruction.senderAccountId === instruction.recipientAccountId ||
+    instruction.instructionId.length > 512 ||
+    instruction.senderAccountId.length > 512 ||
+    instruction.recipientAccountId.length > 512 ||
     !Number.isSafeInteger(instruction.amountMinor) ||
     instruction.amountMinor <= 0 ||
     !/^[A-Z]{3}$/.test(instruction.currency) ||
@@ -42,6 +49,10 @@ export function canonicalizeInstruction(instruction: CanonicalPaymentInstruction
     instruction.nonce.length > 128
   ) {
     throw new Error('INVALID_CANONICAL_INSTRUCTION');
+  }
+  const expiresAt = new Date(instruction.expiresAt);
+  if (Number.isNaN(expiresAt.getTime()) || expiresAt.toISOString() !== instruction.expiresAt) {
+    throw new Error('INVALID_CANONICAL_EXPIRY');
   }
   const fields = [
     instruction.instructionId,
@@ -210,4 +221,19 @@ export async function encryptSignedInstruction(
     authTagBase64: toBase64(authTag),
     canonicalizationVersion: 1,
   };
+}
+
+export async function verifyInstruction(
+  instruction: SignedPaymentInstruction,
+  publicKey: CryptoKey,
+): Promise<boolean> {
+  const signature = Uint8Array.from(atob(instruction.signatureBase64), (character) =>
+    character.charCodeAt(0),
+  );
+  return subtle.verify(
+    { name: 'Ed25519' },
+    publicKey,
+    signature,
+    canonicalizeInstruction(instruction).slice().buffer,
+  );
 }
