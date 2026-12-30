@@ -23,7 +23,7 @@ Implemented the cryptographic foundation and secure instruction processing bound
 The workspace test suite passed:
 
 - Client: 1 test passed.
-- Server: 5 suites / 29 tests passed.
+- Server: 5 suites / 30 tests passed.
 - Crypto tests cover determinism, tamper detection, Ed25519 validation, RSA/OAEP round trips, wrong key, IV/tag/ciphertext/tampering, and unsupported versions.
 - Mongoose tests cover signing metadata and device/key model validation and index declarations.
 
