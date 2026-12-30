@@ -9,14 +9,15 @@ import { createCryptoRouter } from './routes/crypto.js';
 
 export function createApp() {
   const app = express();
-  const rsaKeys = loadRsaKeyManager(loadEnvironment());
+  const env = loadEnvironment();
+  const rsaKeys = loadRsaKeyManager(env);
 
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
   app.use(healthRouter);
-  app.use(createCryptoRouter(rsaKeys));
+  app.use(createCryptoRouter(rsaKeys, env));
   app.use(errorHandler);
 
   return app;
