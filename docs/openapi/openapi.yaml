@@ -829,7 +829,6 @@ components:
           instructionId,
           senderAccountId,
           recipientAccountId,
-          bridgeUploadId,
           amountMinor,
           currency,
           nonce,
@@ -882,8 +881,6 @@ components:
         senderAccountId:
           type: string
         recipientAccountId:
-          type: string
-        bridgeUploadId:
           type: string
         amountMinor:
           type: integer
