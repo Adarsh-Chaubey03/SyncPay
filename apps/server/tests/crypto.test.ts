@@ -155,7 +155,7 @@ describe('RSA-OAEP and AES-256-GCM envelope', () => {
     expect(rsaResponse.body).not.toHaveProperty('privateKeyPem');
   });
 
-  it('requires a production RSA private key and supports development key generation', () => {
+  it('requires a production RSA private key, validates key pairs, and supports development key generation', () => {
     expect(() =>
       loadRsaKeyManager({
         NODE_ENV: 'production',
@@ -175,5 +175,21 @@ describe('RSA-OAEP and AES-256-GCM envelope', () => {
       SYNC_PAY_RSA_KEY_ID: 'rsa-1',
     });
     expect(manager.publicKeyPem).toContain('BEGIN PUBLIC KEY');
+
+    const first = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const second = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    expect(() => loadRsaKeyManager({
+      NODE_ENV: 'production', PORT: 4000, MONGODB_URI: 'mongodb://localhost',
+      REDIS_URL: 'redis://localhost', LOG_LEVEL: 'debug', SYNC_PAY_RSA_KEY_ID: 'rsa-1',
+      SYNC_PAY_RSA_PRIVATE_KEY_PEM: first.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      SYNC_PAY_RSA_PUBLIC_KEY_PEM: second.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    })).toThrow('does not match');
+  });
+
+  it('disables unauthenticated development device registration in production', async () => {
+    await request(createApp({ NODE_ENV: 'production' }))
+      .post('/api/devices/register')
+      .send({})
+      .expect(404);
   });
 });

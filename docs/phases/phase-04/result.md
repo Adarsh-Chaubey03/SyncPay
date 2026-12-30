@@ -34,11 +34,11 @@ No live MongoDB integration was claimed. Docker replica-set and real duplicate-c
 - Browser IndexedDB/JWK storage is development-only and is vulnerable to XSS and browser compromise.
 - The implementation does not provide production authentication, HSM/KMS, or formal security certification.
 - Environment variables are not production-grade secret management.
-- The route implementation is out of scope for full authentication and settlement.
+- The route implementation is out of scope for full authentication and settlement. The unauthenticated device-registration endpoint is now disabled in production; its owner identifier remains caller-supplied in development/test only and must not be exposed as a production identity mechanism.
 
 ## Known remaining work
 
-- Add live MongoDB concurrent submission integration tests.
+- Add live MongoDB replica-set integration tests for transaction rollback and concurrent duplicate submissions.
 - Add production authentication and hardened key custody.
 - Add key rotation/revocation operational workflows.
 - Add complete end-to-end UI payment submission if a future phase requires it.

@@ -1,4 +1,5 @@
 import { createPublicKey, createHash } from 'node:crypto';
+import mongoose from 'mongoose';
 import type {
   EncryptedEnvelope,
   EnvelopeFingerprint,
@@ -48,14 +49,6 @@ export class PaymentInstructionProcessor {
     }
     if (instruction.signatureBase64.length > 256) throw new Error('INVALID_SIGNATURE');
 
-    const device = await DeviceModel.findOne({ deviceId: instruction.signingDeviceId }).exec();
-    if (!device) throw new Error('UNKNOWN_SIGNING_DEVICE');
-    if (device.status !== 'ACTIVE') throw new Error('REVOKED_SIGNING_DEVICE');
-    if (!device.publicKeyMetadata) throw new Error('SIGNING_KEY_NOT_REGISTERED');
-    if (device.publicKeyMetadata.keyId !== instruction.signingKeyId) {
-      throw new Error('UNKNOWN_SIGNING_KEY');
-    }
-
     const senderAccount = await AccountModel.findOne({
       accountId: instruction.senderAccountId,
     }).exec();
@@ -63,8 +56,16 @@ export class PaymentInstructionProcessor {
       accountId: instruction.recipientAccountId,
     }).exec();
     if (!senderAccount || !recipientAccount) throw new Error('UNKNOWN_ACCOUNT');
-    if (senderAccount.ownerId.toString() !== device.ownerId.toString()) {
-      throw new Error('DEVICE_OWNER_MISMATCH');
+
+    const device = await DeviceModel.findOne({
+      deviceId: instruction.signingDeviceId,
+      ownerId: senderAccount.ownerId,
+    }).exec();
+    if (!device) throw new Error('UNKNOWN_SIGNING_DEVICE');
+    if (device.status !== 'ACTIVE') throw new Error('REVOKED_SIGNING_DEVICE');
+    if (!device.publicKeyMetadata) throw new Error('SIGNING_KEY_NOT_REGISTERED');
+    if (device.publicKeyMetadata.keyId !== instruction.signingKeyId) {
+      throw new Error('UNKNOWN_SIGNING_KEY');
     }
     if (
       senderAccount.currency !== instruction.currency ||
@@ -80,56 +81,64 @@ export class PaymentInstructionProcessor {
       throw new Error('INVALID_SIGNATURE');
     }
 
-    try {
-      const paymentInstruction = await PaymentInstructionModel.create({
-        instructionId: instruction.instructionId,
-        senderAccountId: senderAccount._id,
-        recipientAccountId: recipientAccount._id,
-        amountMinor: instruction.amountMinor,
-        currency: instruction.currency,
-        nonce: instruction.nonce,
-        status: 'ENCRYPTED',
-        expiresAt: new Date(instruction.expiresAt),
-        signing: {
-          signingDeviceId: instruction.signingDeviceId,
-          signature: instruction.signatureBase64,
-          signedAt: new Date(instruction.signedAt),
-          signingKeyId: instruction.signingKeyId,
-          canonicalizationVersion: instruction.canonicalizationVersion,
-        },
-      });
+    const ciphertextHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          envelopeVersion: envelope.envelopeVersion,
+          asymAlgorithm: envelope.asymAlgorithm,
+          symAlgorithm: envelope.symAlgorithm,
+          rsaKeyId: envelope.rsaKeyId,
+          encryptedAesKeyBase64: envelope.encryptedAesKeyBase64,
+          ivBase64: envelope.ivBase64,
+          ciphertextBase64: envelope.ciphertextBase64,
+          authTagBase64: envelope.authTagBase64,
+          canonicalizationVersion: envelope.canonicalizationVersion,
+        }),
+        'utf8',
+      )
+      .digest('hex');
 
-      const ciphertextHash = createHash('sha256')
-        .update(
-          JSON.stringify({
-            envelopeVersion: envelope.envelopeVersion,
-            asymAlgorithm: envelope.asymAlgorithm,
-            symAlgorithm: envelope.symAlgorithm,
-            rsaKeyId: envelope.rsaKeyId,
-            encryptedAesKeyBase64: envelope.encryptedAesKeyBase64,
-            ivBase64: envelope.ivBase64,
-            ciphertextBase64: envelope.ciphertextBase64,
-            authTagBase64: envelope.authTagBase64,
-            canonicalizationVersion: envelope.canonicalizationVersion,
-          }),
-          'utf8',
-        )
-        .digest('hex');
-      await MeshPacketModel.create({
-        packetId: `packet-${instruction.instructionId}`,
-        instructionId: paymentInstruction._id,
-        ciphertextHash,
-        encryptedEnvelope: envelope,
-        envelopeFingerprint: fingerprint,
-        hopCount: 0,
-        ttlRemaining: 3,
-        status: 'UPLOAD_ACKNOWLEDGED',
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const paymentInstruction = new PaymentInstructionModel({
+          instructionId: instruction.instructionId,
+          senderAccountId: senderAccount._id,
+          recipientAccountId: recipientAccount._id,
+          amountMinor: instruction.amountMinor,
+          currency: instruction.currency,
+          nonce: instruction.nonce,
+          status: 'ENCRYPTED',
+          expiresAt: new Date(instruction.expiresAt),
+          signing: {
+            signingDeviceId: instruction.signingDeviceId,
+            signature: instruction.signatureBase64,
+            signedAt: new Date(instruction.signedAt),
+            signingKeyId: instruction.signingKeyId,
+            canonicalizationVersion: instruction.canonicalizationVersion,
+          },
+        });
+        await paymentInstruction.save({ session });
+
+        const packet = new MeshPacketModel({
+          packetId: `packet-${instruction.instructionId}`,
+          instructionId: paymentInstruction._id,
+          ciphertextHash,
+          encryptedEnvelope: envelope,
+          envelopeFingerprint: fingerprint,
+          hopCount: 0,
+          ttlRemaining: 3,
+          status: 'INJECTED',
+        });
+        await packet.save({ session });
       });
     } catch (error) {
       if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
         throw new Error('DUPLICATE_NONCE_OR_INSTRUCTION');
       }
       throw error;
+    } finally {
+      await session.endSession();
     }
 
     return { instruction, envelopeFingerprint: fingerprint };
