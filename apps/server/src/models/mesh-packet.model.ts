@@ -33,8 +33,8 @@ const meshPacketSchema = new Schema(
       required: true,
     },
     ciphertextHash: { type: String, required: true, match: /^[a-fA-F0-9]{64}$/ },
-    encryptedEnvelope: { type: encryptedEnvelopeSchema, required: false },
-    envelopeFingerprint: { type: envelopeFingerprintSchema, required: false },
+    encryptedEnvelope: { type: encryptedEnvelopeSchema, required: true },
+    envelopeFingerprint: { type: envelopeFingerprintSchema, required: true },
     hopCount: {
       type: Number,
       required: true,

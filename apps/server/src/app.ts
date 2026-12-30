@@ -7,16 +7,17 @@ import { loadEnvironment } from './config/env.js';
 import { loadRsaKeyManager } from './crypto/rsa-key-manager.js';
 import { createCryptoRouter } from './routes/crypto.js';
 
-export function createApp() {
+export function createApp(input: NodeJS.ProcessEnv = process.env) {
   const app = express();
-  const rsaKeys = loadRsaKeyManager(loadEnvironment());
+  const env = loadEnvironment(input);
+  const rsaKeys = loadRsaKeyManager(env);
 
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
   app.use(healthRouter);
-  app.use(createCryptoRouter(rsaKeys));
+  app.use(createCryptoRouter(rsaKeys, env));
   app.use(errorHandler);
 
   return app;

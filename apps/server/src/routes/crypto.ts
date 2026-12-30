@@ -5,6 +5,7 @@ import type { EncryptedEnvelope, EnvelopeFingerprint } from '@syncpay/shared';
 import { DeviceModel } from '../models/device.model.js';
 import { UserModel } from '../models/user.model.js';
 import type { RsaKeyManager } from '../crypto/rsa-key-manager.js';
+import type { ServerEnvironment } from '../config/env.js';
 import { computeEnvelopeFingerprint } from '../crypto/hybrid-envelope.js';
 import { PaymentInstructionProcessor } from '../crypto/payment-instruction-processor.js';
 
@@ -36,7 +37,7 @@ const submitSchema = z.object({
   }),
 });
 
-export function createCryptoRouter(rsaKeys: RsaKeyManager) {
+export function createCryptoRouter(rsaKeys: RsaKeyManager, env: ServerEnvironment) {
   const router = Router();
   const processor = new PaymentInstructionProcessor(rsaKeys);
 
@@ -49,6 +50,10 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager) {
   });
 
   router.post('/api/devices/register', async (request, response, next) => {
+    if (env.NODE_ENV === 'production') {
+      response.status(404).json({ error: 'Not found' });
+      return;
+    }
     try {
       const parsed = registerDeviceSchema.parse(request.body);
       const user = await UserModel.findOne({ userId: parsed.ownerUserId }).exec();
@@ -68,16 +73,10 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager) {
         return;
       }
       const fingerprint = createHash('sha256').update(parsed.publicKeyPem, 'utf8').digest('hex');
-      const existing = await DeviceModel.findOne({ deviceId: parsed.deviceId }).exec();
-      if (existing && existing.ownerId.toString() !== user._id.toString()) {
-        response.status(409).json({ error: 'Device is registered to another owner' });
-        return;
-      }
       const device = await DeviceModel.findOneAndUpdate(
-        { deviceId: parsed.deviceId },
+        { deviceId: parsed.deviceId, ownerId: user._id },
         {
           $set: {
-            ownerId: user._id,
             status: 'ACTIVE',
             bridgeEnabled: parsed.bridgeEnabled,
             publicKeyMetadata: {
@@ -88,6 +87,7 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager) {
               registeredAt: new Date(),
             },
           },
+          $setOnInsert: { deviceId: parsed.deviceId, ownerId: user._id },
         },
         { upsert: true, new: true, runValidators: true },
       ).exec();
@@ -163,6 +163,7 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager) {
           'INVALID_CANONICAL_INSTRUCTION',
           'INVALID_CANONICAL_FIELD',
           'INVALID_CANONICAL_EXPIRY',
+          'INVALID_SIGNING_TIMESTAMP',
           'DUPLICATE_NONCE_OR_INSTRUCTION',
           'AUTHENTICATION_FAILED',
           'PAYLOAD_TOO_LARGE',
