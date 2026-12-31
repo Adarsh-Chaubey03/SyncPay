@@ -146,6 +146,53 @@ button:disabled {
   margin-top: 1rem;
 }
 
+.mesh-card {
+  margin-top: 1rem;
+}
+
+.mesh-card .queue-heading {
+  align-items: flex-start;
+}
+
+.mesh-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0;
+}
+
+.mesh-controls > section {
+  border: 1px solid #e2e8f0;
+  border-radius: 0.6rem;
+  padding: 1rem;
+}
+
+.mesh-controls h3 {
+  margin-top: 0;
+}
+
+.mesh-state {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.mesh-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mesh-list > li {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 0.75rem 0;
+  overflow-wrap: anywhere;
+}
+
+.mesh-list ol {
+  margin-top: 0.5rem;
+}
+
 .packet-layout {
   display: grid;
   grid-template-columns: minmax(220px, 0.7fr) 1.3fr;
@@ -206,8 +253,14 @@ dd {
   }
 
   .dashboard,
-  .packet-layout {
+  .packet-layout,
+  .mesh-controls,
+  .mesh-state {
     grid-template-columns: 1fr;
+  }
+
+  .mesh-card .queue-heading {
+    flex-direction: column;
   }
 
   .packet-details {

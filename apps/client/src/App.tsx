@@ -1,5 +1,12 @@
-import { useEffect, useState } from 'react';
-import type { OfflineQueuedPacket, ValidationIssue } from '@syncpay/shared';
+import { useCallback, useEffect, useState } from 'react';
+import type {
+  BridgeCollectedPacket,
+  GossipRoundResult,
+  MeshSimulationState,
+  OfflineQueuedPacket,
+  SimulatedDeviceRole,
+  ValidationIssue,
+} from '@syncpay/shared';
 import {
   validatePaymentInput,
   type OfflinePaymentConfig,
@@ -15,6 +22,38 @@ type SyncConfigResponse = {
 
 const queue = new OfflinePaymentQueue();
 const paymentService = new OfflinePaymentCreationService(queue);
+
+async function meshRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? '';
+  const response = await fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: { 'content-type': 'application/json' },
+  });
+  if (!response.ok) {
+    let message = `MESH_API_REQUEST_FAILED_${response.status}`;
+    const body = await response.text();
+    if (body) {
+      try {
+        const parsed: unknown = JSON.parse(body);
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          'error' in parsed &&
+          typeof parsed.error === 'string'
+        ) {
+          message = parsed.error;
+        } else {
+          message = body;
+        }
+      } catch {
+        message = body;
+      }
+    }
+    throw new Error(message);
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
 
 export default function App() {
   const [config, setConfig] = useState<OfflinePaymentConfig>({
@@ -35,6 +74,21 @@ export default function App() {
   const [reviewing, setReviewing] = useState(false);
   const [selectedPacketId, setSelectedPacketId] = useState('');
   const [online, setOnline] = useState(navigator.onLine);
+  const [meshState, setMeshState] = useState<MeshSimulationState>({ devices: [], packets: [] });
+  const [meshError, setMeshError] = useState('');
+  const [meshMessage, setMeshMessage] = useState('');
+  const [meshBusy, setMeshBusy] = useState(false);
+  const [simulatedDeviceId, setSimulatedDeviceId] = useState(
+    `mesh-${crypto.randomUUID().slice(0, 8)}`,
+  );
+  const [simulatedRole, setSimulatedRole] = useState<SimulatedDeviceRole>('RELAY');
+  const [selectedMeshDeviceId, setSelectedMeshDeviceId] = useState('');
+  const [peerDeviceId, setPeerDeviceId] = useState('');
+  const [meshPacketId, setMeshPacketId] = useState('');
+  const [sourceDeviceId, setSourceDeviceId] = useState('');
+  const [bridgeDeviceId, setBridgeDeviceId] = useState('');
+  const [collectedPackets, setCollectedPackets] = useState<BridgeCollectedPacket[]>([]);
+  const [lastGossipRound, setLastGossipRound] = useState<GossipRoundResult>();
 
   useEffect(() => {
     void queue
@@ -58,6 +112,36 @@ export default function App() {
       window.removeEventListener('offline', handleOffline);
     };
   }, []);
+
+  const refreshMeshState = useCallback(async (): Promise<void> => {
+    const state = await meshRequest<MeshSimulationState>('/api/mesh/state');
+    setMeshState(state);
+    setMeshError('');
+  }, []);
+
+  useEffect(() => {
+    if (!online) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const state = await meshRequest<MeshSimulationState>('/api/mesh/state');
+        if (active) {
+          setMeshState(state);
+          setMeshError('');
+        }
+      } catch (caught) {
+        if (active) {
+          setMeshError(caught instanceof Error ? caught.message : 'MESH_STATE_UNAVAILABLE');
+        }
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [online]);
 
   async function refreshQueue(): Promise<void> {
     try {
@@ -167,7 +251,95 @@ export default function App() {
     await refreshQueue();
   }
 
+  async function performMeshAction(
+    action: () => Promise<void>,
+    successMessage: string,
+  ): Promise<void> {
+    setMeshBusy(true);
+    setMeshError('');
+    setMeshMessage('');
+    try {
+      await action();
+      await refreshMeshState();
+      setMeshMessage(successMessage);
+    } catch (caught) {
+      setMeshError(caught instanceof Error ? caught.message : 'MESH_ACTION_FAILED');
+    } finally {
+      setMeshBusy(false);
+    }
+  }
+
+  async function registerSimulatedDevice(): Promise<void> {
+    await performMeshAction(async () => {
+      const { device } = await meshRequest<{ device: MeshSimulationState['devices'][number] }>(
+        '/api/mesh/devices',
+        {
+          method: 'POST',
+          body: JSON.stringify({ deviceId: simulatedDeviceId, role: simulatedRole }),
+        },
+      );
+      setSelectedMeshDeviceId(device.deviceId);
+    }, 'Simulated device registered.');
+  }
+
+  async function updateSimulatedAvailability(): Promise<void> {
+    const selected = meshState.devices.find((device) => device.deviceId === selectedMeshDeviceId);
+    if (!selected) return;
+    const nextAvailability = selected.availability === 'AVAILABLE' ? 'UNAVAILABLE' : 'AVAILABLE';
+    await performMeshAction(async () => {
+      await meshRequest(`/api/mesh/devices/${encodeURIComponent(selected.deviceId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ availability: nextAvailability }),
+      });
+    }, `Device marked ${nextAvailability.toLowerCase()}.`);
+  }
+
+  async function connectSimulatedPeers(method: 'PUT' | 'DELETE'): Promise<void> {
+    await performMeshAction(
+      async () => {
+        await meshRequest(
+          `/api/mesh/devices/${encodeURIComponent(selectedMeshDeviceId)}/peers/${encodeURIComponent(peerDeviceId)}`,
+          { method },
+        );
+      },
+      method === 'PUT' ? 'Peer connection established.' : 'Peer connection removed.',
+    );
+  }
+
+  async function injectPersistedPacket(): Promise<void> {
+    await performMeshAction(async () => {
+      await meshRequest(`/api/mesh/packets/${encodeURIComponent(meshPacketId)}/inject`, {
+        method: 'POST',
+        body: JSON.stringify({ sourceDeviceId }),
+      });
+    }, 'Persisted packet injected into the software simulation.');
+  }
+
+  async function runMeshGossipRound(): Promise<void> {
+    await performMeshAction(async () => {
+      const result = await meshRequest<GossipRoundResult>('/api/mesh/gossip-rounds', {
+        method: 'POST',
+      });
+      setLastGossipRound(result);
+    }, 'Gossip round completed.');
+  }
+
+  async function collectBridgePackets(): Promise<void> {
+    await performMeshAction(async () => {
+      const result = await meshRequest<{ packets: BridgeCollectedPacket[] }>(
+        `/api/mesh/bridges/${encodeURIComponent(bridgeDeviceId)}/collect`,
+        { method: 'POST' },
+      );
+      setCollectedPackets(result.packets);
+    }, 'Bridge collection completed; no upload or settlement was performed.');
+  }
+
   const selectedPacket = packets.find((packet) => packet.packetId === selectedPacketId);
+  const selectedMeshDevice = meshState.devices.find(
+    (device) => device.deviceId === selectedMeshDeviceId,
+  );
+  const peers = meshState.devices.filter((device) => device.deviceId !== selectedMeshDeviceId);
+  const bridges = meshState.devices.filter((device) => device.role === 'BRIDGE');
 
   return (
     <main className="app-shell">
@@ -370,6 +542,262 @@ export default function App() {
                 </button>
               </div>
             )}
+          </div>
+        )}
+      </section>
+
+      <section className="card mesh-card">
+        <div className="queue-heading">
+          <div>
+            <h2>Software mesh simulation</h2>
+            <p className="config-status">
+              Simulated topology is process-local. Only packets already persisted by the server can
+              be injected; this panel does not upload IndexedDB packets.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="secondary"
+            disabled={meshBusy || !online}
+            onClick={() =>
+              void refreshMeshState().catch((caught: unknown) =>
+                setMeshError(caught instanceof Error ? caught.message : 'MESH_STATE_UNAVAILABLE'),
+              )
+            }
+          >
+            Refresh mesh
+          </button>
+        </div>
+        {!online && <p className="error">Mesh controls require a network connection.</p>}
+        {meshError && <p className="error">{meshError}</p>}
+        {meshMessage && <p className="success">{meshMessage}</p>}
+
+        <div className="mesh-controls">
+          <section>
+            <h3>Register simulated device</h3>
+            <label>
+              Simulated device ID
+              <input
+                value={simulatedDeviceId}
+                onChange={(event) => setSimulatedDeviceId(event.target.value)}
+                maxLength={128}
+              />
+            </label>
+            <label>
+              Role
+              <select
+                value={simulatedRole}
+                onChange={(event) => setSimulatedRole(event.target.value as SimulatedDeviceRole)}
+              >
+                <option value="SENDER">Sender</option>
+                <option value="RELAY">Relay</option>
+                <option value="BRIDGE">Bridge</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={meshBusy || !online || !simulatedDeviceId.trim()}
+              onClick={() => void registerSimulatedDevice()}
+            >
+              Register simulated device
+            </button>
+          </section>
+
+          <section>
+            <h3>Manage peer links</h3>
+            <label>
+              Device
+              <select
+                value={selectedMeshDeviceId}
+                onChange={(event) => setSelectedMeshDeviceId(event.target.value)}
+              >
+                <option value="">Select a device</option>
+                {meshState.devices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.deviceId}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Peer
+              <select
+                value={peerDeviceId}
+                onChange={(event) => setPeerDeviceId(event.target.value)}
+              >
+                <option value="">Select a peer</option>
+                {peers.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.deviceId}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="actions">
+              <button
+                type="button"
+                disabled={meshBusy || !online || !selectedMeshDeviceId || !peerDeviceId}
+                onClick={() => void connectSimulatedPeers('PUT')}
+              >
+                Connect
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={meshBusy || !online || !selectedMeshDeviceId || !peerDeviceId}
+                onClick={() => void connectSimulatedPeers('DELETE')}
+              >
+                Disconnect
+              </button>
+            </div>
+            {selectedMeshDevice && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={meshBusy || !online}
+                onClick={() => void updateSimulatedAvailability()}
+              >
+                Mark {selectedMeshDevice.availability === 'AVAILABLE' ? 'unavailable' : 'available'}
+              </button>
+            )}
+          </section>
+
+          <section>
+            <h3>Inject and propagate packet</h3>
+            <label>
+              Persisted server packet ID
+              <input
+                value={meshPacketId}
+                onChange={(event) => setMeshPacketId(event.target.value)}
+                placeholder="Existing MeshPacket ID"
+              />
+            </label>
+            <label>
+              Source device
+              <select
+                value={sourceDeviceId}
+                onChange={(event) => setSourceDeviceId(event.target.value)}
+              >
+                <option value="">Select a source</option>
+                {meshState.devices.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.deviceId}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="actions">
+              <button
+                type="button"
+                disabled={meshBusy || !online || !meshPacketId.trim() || !sourceDeviceId}
+                onClick={() => void injectPersistedPacket()}
+              >
+                Inject packet
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={meshBusy || !online}
+                onClick={() => void runMeshGossipRound()}
+              >
+                Run gossip round
+              </button>
+            </div>
+            {lastGossipRound && (
+              <div role="status">
+                <p className="config-status">
+                  Last round: {lastGossipRound.forwarded} forwarded, {lastGossipRound.expired}{' '}
+                  expired, {lastGossipRound.outcomes.length} edge outcomes.
+                </p>
+                {lastGossipRound.outcomes.length > 0 && (
+                  <ul className="mesh-list">
+                    {lastGossipRound.outcomes.map((outcome, index) => (
+                      <li
+                        key={`${outcome.packetId}:${outcome.fromDeviceId}:${outcome.toDeviceId}:${index}`}
+                      >
+                        {outcome.packetId}: {outcome.fromDeviceId} → {outcome.toDeviceId} ·{' '}
+                        {outcome.delivered ? 'delivered' : (outcome.reason ?? 'not delivered')}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <h3>Collect at bridge</h3>
+            <label>
+              Bridge device
+              <select
+                value={bridgeDeviceId}
+                onChange={(event) => setBridgeDeviceId(event.target.value)}
+              >
+                <option value="">Select a bridge</option>
+                {bridges.map((device) => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {device.deviceId}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={meshBusy || !online || !bridgeDeviceId}
+              onClick={() => void collectBridgePackets()}
+            >
+              Collect held packets
+            </button>
+            {collectedPackets.length > 0 && (
+              <p className="config-status">
+                Collected packet references:{' '}
+                {collectedPackets.map((packet) => packet.packetId).join(', ')}
+              </p>
+            )}
+          </section>
+        </div>
+
+        <h3>Current topology and packet state</h3>
+        {meshState.devices.length === 0 && meshState.packets.length === 0 ? (
+          <p className="empty">No simulated devices or packets. Register devices to begin.</p>
+        ) : (
+          <div className="mesh-state">
+            <div>
+              <h4>Devices</h4>
+              <ul className="mesh-list">
+                {meshState.devices.map((device) => (
+                  <li key={device.deviceId}>
+                    <strong>{device.deviceId}</strong> · {device.role} · {device.availability}
+                    <br />
+                    Peers: {device.connectedPeerIds.join(', ') || 'none'}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h4>Packets</h4>
+              <ul className="mesh-list">
+                {meshState.packets.map((packet) => (
+                  <li key={packet.packetId}>
+                    <strong>{packet.packetId}</strong> · {packet.status}
+                    <br />
+                    Hops: {packet.hopCount} · TTL: {packet.ttlRemaining} · Held by:{' '}
+                    {packet.holderDeviceIds.join(', ') || 'none'}
+                    <br />
+                    Collected by bridges: {packet.collectedByBridgeIds.join(', ') || 'none'}
+                    {packet.forwardingHistory.length > 0 && (
+                      <ol>
+                        {packet.forwardingHistory.map((event) => (
+                          <li key={event.eventId}>
+                            {event.fromDeviceId} → {event.toDeviceId} (TTL {event.ttlRemaining})
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
         )}
       </section>
