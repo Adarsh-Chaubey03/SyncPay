@@ -32,12 +32,3 @@ export type MeshPacket = {
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
 };
-
-export type BridgePacketUploadItem = {
-  packetId: ResourceId;
-  instructionId: ResourceId;
-  ciphertextHash: string;
-  ciphertext: string;
-  hopCount: number;
-  ttlRemaining: number;
-};

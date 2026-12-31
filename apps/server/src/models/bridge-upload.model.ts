@@ -23,6 +23,26 @@ const bridgeUploadSchema = new Schema(
     },
     completedAt: { type: Date, required: false },
     failureCode: { type: String, trim: true, minlength: 1, maxlength: 100 },
+    packetResults: {
+      type: [
+        new Schema(
+          {
+            packetId: { type: String, required: true, trim: true, minlength: 1 },
+            instructionId: { type: String, required: true, trim: true, minlength: 1 },
+            status: {
+              type: String,
+              enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'DUPLICATE', 'RETRYABLE'],
+              required: true,
+            },
+            failureCode: { type: String, trim: true, minlength: 1, maxlength: 100 },
+            transactionId: { type: Schema.Types.ObjectId, ref: 'Transaction', required: false },
+          },
+          { _id: false },
+        ),
+      ],
+      required: true,
+      default: [],
+    },
   },
   { timestamps: true, versionKey: false },
 );

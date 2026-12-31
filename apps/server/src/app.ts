@@ -8,6 +8,11 @@ import { loadRsaKeyManager } from './crypto/rsa-key-manager.js';
 import { createCryptoRouter } from './routes/crypto.js';
 import { createMeshRouter } from './routes/mesh.js';
 import { MeshSimulationService } from './services/mesh-simulation-service.js';
+import { BridgeIngestionService } from './services/bridge-ingestion-service.js';
+import { RedisCoordinator } from './services/redis-coordinator.js';
+import { createBridgeRouter } from './routes/bridge.js';
+import { AccountModel } from './models/account.model.js';
+import { TransactionModel } from './models/transaction.model.js';
 
 export function createApp(
   input: NodeJS.ProcessEnv = process.env,
@@ -25,6 +30,87 @@ export function createApp(
   app.use(createCryptoRouter(rsaKeys, env));
   if (env.NODE_ENV !== 'production') {
     app.use(createMeshRouter(meshSimulation));
+    const redis = new RedisCoordinator(env.REDIS_URL);
+    const bridgeService = new BridgeIngestionService({ rsaKeys, redis });
+    app.use(createBridgeRouter(env, bridgeService));
+
+    app.get('/api/accounts', async (_request, response, next) => {
+      try {
+        const accounts = await AccountModel.find().sort({ accountId: 1 }).exec();
+        response.status(200).json({
+          ok: true,
+          data: {
+            items: accounts.map((account) => ({
+              accountId: account.accountId,
+              vpa: account.vpa,
+              currency: account.currency,
+              balanceMinor: account.balanceMinor,
+              status: account.status,
+            })),
+          },
+          meta: { requestId: 'accounts' },
+        });
+      } catch (error) {
+        next(error);
+      }
+    });
+    app.get('/api/accounts/:accountId', async (request, response, next) => {
+      try {
+        const account = await AccountModel.findOne({ accountId: request.params.accountId }).exec();
+        if (!account) {
+          response.status(404).json({
+            ok: false,
+            error: { code: 'ACCOUNT_NOT_FOUND', message: 'Account not found' },
+            meta: { requestId: request.params.accountId ?? '' },
+          });
+          return;
+        }
+        response.status(200).json({
+          ok: true,
+          data: {
+            accountId: account.accountId,
+            vpa: account.vpa,
+            currency: account.currency,
+            balanceMinor: account.balanceMinor,
+            status: account.status,
+          },
+          meta: { requestId: account.accountId },
+        });
+      } catch (error) {
+        next(error);
+      }
+    });
+    app.get('/api/transactions', async (_request, response, next) => {
+      try {
+        const transactions = await TransactionModel.find()
+          .sort({ createdAt: -1 })
+          .limit(100)
+          .exec();
+        response.status(200).json({
+          ok: true,
+          data: {
+            items: transactions.map((transaction) => ({
+              transactionId: transaction.transactionId,
+              instructionId: transaction.instructionId.toString(),
+              senderAccountId: transaction.senderAccountId.toString(),
+              recipientAccountId: transaction.recipientAccountId.toString(),
+              bridgeUploadId: transaction.bridgeUploadId.toString(),
+              amountMinor: transaction.amountMinor,
+              currency: transaction.currency,
+              ciphertextHash: transaction.ciphertextHash,
+              status: transaction.status,
+              failureCode: transaction.failureCode,
+              createdAt: transaction.createdAt.toISOString(),
+              settledAt: transaction.settledAt?.toISOString(),
+              rejectedAt: transaction.rejectedAt?.toISOString(),
+            })),
+          },
+          meta: { requestId: 'transactions' },
+        });
+      } catch (error) {
+        next(error);
+      }
+    });
   }
   app.use(errorHandler);
 
