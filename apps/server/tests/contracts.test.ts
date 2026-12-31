@@ -89,6 +89,7 @@ describe('shared package exports', () => {
       packetIds: [packet.packetId],
       status: 'RECEIVED',
       receivedAt: user.createdAt,
+      packetResults: [],
     };
     const response: ApiResponse<Account> = {
       ok: true,

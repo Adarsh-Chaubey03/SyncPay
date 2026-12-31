@@ -89,40 +89,73 @@ export class PaymentInstructionProcessor {
     if (!verifyCanonicalInstruction(instruction, signature, edPublicKey)) {
       throw new Error('INVALID_SIGNATURE');
     }
+    if (senderAccount.accountId === recipientAccount.accountId) throw new Error('SELF_TRANSFER');
 
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
-        const paymentInstruction = new PaymentInstructionModel({
+        let paymentInstruction = await PaymentInstructionModel.findOne({
           instructionId: instruction.instructionId,
-          senderAccountId: senderAccount._id,
-          recipientAccountId: recipientAccount._id,
-          amountMinor: instruction.amountMinor,
-          currency: instruction.currency,
-          nonce: instruction.nonce,
-          status: 'ENCRYPTED',
-          expiresAt: new Date(instruction.expiresAt),
-          signing: {
-            signingDeviceId: instruction.signingDeviceId,
-            signature: instruction.signatureBase64,
-            signedAt: new Date(instruction.signedAt),
-            signingKeyId: instruction.signingKeyId,
-            canonicalizationVersion: instruction.canonicalizationVersion,
-          },
-        });
-        await paymentInstruction.save({ session });
+        }).session(session);
+        if (paymentInstruction) {
+          if (
+            paymentInstruction.amountMinor !== instruction.amountMinor ||
+            paymentInstruction.currency !== instruction.currency ||
+            paymentInstruction.nonce !== instruction.nonce ||
+            !paymentInstruction.senderAccountId.equals(senderAccount._id) ||
+            !paymentInstruction.recipientAccountId.equals(recipientAccount._id)
+          ) {
+            throw new Error('INVALID_SIGNED_INSTRUCTION');
+          }
+          if (paymentInstruction.status !== 'DISCARDED') {
+            paymentInstruction.status = 'ENCRYPTED';
+            paymentInstruction.signing = {
+              signingDeviceId: instruction.signingDeviceId,
+              signature: instruction.signatureBase64,
+              signedAt: new Date(instruction.signedAt),
+              signingKeyId: instruction.signingKeyId,
+              canonicalizationVersion: instruction.canonicalizationVersion,
+            };
+            await paymentInstruction.save({ session });
+          }
+        } else {
+          paymentInstruction = new PaymentInstructionModel({
+            instructionId: instruction.instructionId,
+            senderAccountId: senderAccount._id,
+            recipientAccountId: recipientAccount._id,
+            amountMinor: instruction.amountMinor,
+            currency: instruction.currency,
+            nonce: instruction.nonce,
+            status: 'ENCRYPTED',
+            expiresAt: new Date(instruction.expiresAt),
+            signing: {
+              signingDeviceId: instruction.signingDeviceId,
+              signature: instruction.signatureBase64,
+              signedAt: new Date(instruction.signedAt),
+              signingKeyId: instruction.signingKeyId,
+              canonicalizationVersion: instruction.canonicalizationVersion,
+            },
+          });
+          await paymentInstruction.save({ session });
+        }
 
-        const packet = new MeshPacketModel({
-          packetId: `packet-${instruction.instructionId}`,
-          instructionId: paymentInstruction._id,
+        const existingPacket = await MeshPacketModel.findOne({
           ciphertextHash,
-          encryptedEnvelope: envelope,
-          envelopeFingerprint: fingerprint,
-          hopCount: 0,
-          ttlRemaining: 3,
-          status: 'INJECTED',
-        });
-        await packet.save({ session });
+          instructionId: paymentInstruction._id,
+        }).session(session);
+        if (!existingPacket) {
+          const packet = new MeshPacketModel({
+            packetId: `packet-${instruction.instructionId}`,
+            instructionId: paymentInstruction._id,
+            ciphertextHash,
+            encryptedEnvelope: envelope,
+            envelopeFingerprint: fingerprint,
+            hopCount: 0,
+            ttlRemaining: 3,
+            status: 'INJECTED',
+          });
+          await packet.save({ session });
+        }
       });
     } catch (error) {
       if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {

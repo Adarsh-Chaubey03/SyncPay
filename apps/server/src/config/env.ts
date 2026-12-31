@@ -9,6 +9,7 @@ const envSchema = z.object({
   SYNC_PAY_RSA_PRIVATE_KEY_PEM: z.string().optional(),
   SYNC_PAY_RSA_PUBLIC_KEY_PEM: z.string().optional(),
   SYNC_PAY_RSA_KEY_ID: z.string().trim().min(1).default('syncpay-rsa-dev-1'),
+  SYNC_PAY_DEV_BRIDGE_TOKEN: z.string().trim().min(16).optional(),
 });
 
 export type ServerEnvironment = z.infer<typeof envSchema>;
