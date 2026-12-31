@@ -1,5 +1,13 @@
 import type { IsoDateTime, ResourceId } from './common.js';
 import type { EncryptedEnvelope, EnvelopeFingerprint } from './crypto.js';
+import type { MeshForwardingEvent } from './mesh-simulation.js';
+
+export type MeshPacketSimulationRecord = {
+  sourceDeviceId: ResourceId;
+  holderDeviceIds: ResourceId[];
+  forwardingHistory: MeshForwardingEvent[];
+  collectedByBridgeIds: ResourceId[];
+};
 
 export type MeshPacketStatus =
   | 'INJECTED'
@@ -20,6 +28,7 @@ export type MeshPacket = {
   hopCount: number;
   ttlRemaining: number;
   status: MeshPacketStatus;
+  simulation?: MeshPacketSimulationRecord;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
 };

@@ -24,6 +24,36 @@ const envelopeFingerprintSchema = new Schema(
   { _id: false },
 );
 
+const forwardingEventSchema = new Schema(
+  {
+    eventId: { type: String, required: true, trim: true, minlength: 1, maxlength: 512 },
+    fromDeviceId: { type: String, required: true, trim: true, minlength: 1, maxlength: 128 },
+    toDeviceId: { type: String, required: true, trim: true, minlength: 1, maxlength: 128 },
+    hopCount: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    ttlRemaining: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+    occurredAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
+const simulationSchema = new Schema(
+  {
+    sourceDeviceId: { type: String, required: true, trim: true, minlength: 1, maxlength: 128 },
+    holderDeviceIds: {
+      type: [{ type: String, trim: true, minlength: 1, maxlength: 128 }],
+      required: true,
+      default: [],
+    },
+    forwardingHistory: { type: [forwardingEventSchema], required: true, default: [] },
+    collectedByBridgeIds: {
+      type: [{ type: String, trim: true, minlength: 1, maxlength: 128 }],
+      required: true,
+      default: [],
+    },
+  },
+  { _id: false },
+);
+
 const meshPacketSchema = new Schema(
   {
     packetId: { type: String, required: true, trim: true, minlength: 1 },
@@ -68,6 +98,7 @@ const meshPacketSchema = new Schema(
       required: true,
       default: 'INJECTED',
     },
+    simulation: { type: simulationSchema, required: false },
   },
   { timestamps: true, versionKey: false },
 );
