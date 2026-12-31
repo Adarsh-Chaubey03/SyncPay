@@ -51,6 +51,23 @@ describe('Mongoose schemas', () => {
     expect(AccountModel.schema.path('balanceMinor').options.min).toBe(0);
   });
 
+  it('accepts account IDs and rejects VPA-shaped account IDs', async () => {
+    const accountFields = {
+      ownerId: objectId(),
+      vpa: 'person@syncpay',
+      currency: 'INR',
+      balanceMinor: 10,
+    };
+    await expect(
+      new AccountModel({ ...accountFields, accountId: 'acct-123' }).validate(),
+    ).resolves.toBeUndefined();
+    await expect(
+      new AccountModel({ ...accountFields, accountId: 'person@syncpay' }).validate(),
+    ).rejects.toMatchObject({
+      errors: expect.objectContaining({ accountId: expect.anything() }),
+    });
+  });
+
   it('rejects invalid device key metadata and references the owning user', async () => {
     const device = new DeviceModel({
       deviceId: 'device-1',

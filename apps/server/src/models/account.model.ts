@@ -1,9 +1,17 @@
 import { model, Schema, type InferSchemaType } from 'mongoose';
+import { ACCOUNT_ID_PATTERN } from '@syncpay/shared';
 import type { AccountStatus } from '@syncpay/shared';
 
 const accountSchema = new Schema(
   {
-    accountId: { type: String, required: true, trim: true, minlength: 1 },
+    accountId: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 1,
+      maxlength: 128,
+      match: ACCOUNT_ID_PATTERN,
+    },
     ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     vpa: {
       type: String,

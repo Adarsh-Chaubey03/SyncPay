@@ -30,14 +30,24 @@ export default function App() {
   const [packets, setPackets] = useState<OfflineQueuedPacket[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const [registrationVerified, setRegistrationVerified] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [selectedPacketId, setSelectedPacketId] = useState('');
   const [online, setOnline] = useState(navigator.onLine);
 
   useEffect(() => {
-    void queue.loadConfig().then((saved) => {
-      if (saved) setConfig(saved);
-    });
+    void queue
+      .loadConfig()
+      .then(async (saved) => {
+        if (saved) {
+          setConfig(saved);
+          setRegistrationVerified(await paymentService.hasCurrentDeviceRegistration(saved));
+        }
+      })
+      .catch((caught: unknown) => {
+        setError(caught instanceof Error ? caught.message : 'OFFLINE_CONFIG_UNAVAILABLE');
+      });
     void refreshQueue();
     const handleOnline = () => setOnline(true);
     const handleOffline = () => setOnline(false);
@@ -50,13 +60,45 @@ export default function App() {
   }, []);
 
   async function refreshQueue(): Promise<void> {
-    const status = await paymentService.getQueueStatus();
-    setPackets(status.packets);
+    try {
+      const status = await paymentService.getQueueStatus();
+      setPackets(status.packets);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'OFFLINE_QUEUE_UNAVAILABLE');
+    }
   }
 
   async function saveConfig(nextConfig: OfflinePaymentConfig): Promise<void> {
-    setConfig(nextConfig);
-    await queue.saveConfig(nextConfig);
+    const registration = nextConfig.registration;
+    const identityChanged =
+      config.deviceId !== nextConfig.deviceId ||
+      config.ownerUserId !== nextConfig.ownerUserId ||
+      config.signingKeyId !== nextConfig.signingKeyId;
+    const persistedConfig = { ...nextConfig };
+    if (identityChanged && registration) delete persistedConfig.registration;
+    setConfig(persistedConfig);
+    if (identityChanged) setRegistrationVerified(false);
+    await queue.saveConfig(persistedConfig);
+  }
+
+  async function registerDevice(): Promise<void> {
+    setRegistering(true);
+    setError('');
+    try {
+      const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? '';
+      const registered = await paymentService.registerDevice(
+        config,
+        config.ownerUserId ?? '',
+        baseUrl,
+      );
+      setConfig(registered);
+      setRegistrationVerified(true);
+      setError('');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'DEVICE_REGISTRATION_FAILED');
+    } finally {
+      setRegistering(false);
+    }
   }
 
   async function syncPublicRsaConfig(): Promise<void> {
@@ -141,7 +183,8 @@ export default function App() {
 
       <section className="notice">
         SyncPay creates payment instructions. Saving locally does not transfer money or prove mesh
-        delivery.
+        delivery. Device registration is development-only and does not provide production
+        authentication.
       </section>
 
       <div className="dashboard">
@@ -162,6 +205,14 @@ export default function App() {
             <input
               value={config.deviceId}
               onChange={(event) => void saveConfig({ ...config, deviceId: event.target.value })}
+            />
+          </label>
+          <label>
+            Development owner user ID
+            <input
+              value={config.ownerUserId ?? ''}
+              onChange={(event) => void saveConfig({ ...config, ownerUserId: event.target.value })}
+              placeholder="user-demo"
             />
           </label>
           <label>
@@ -186,6 +237,20 @@ export default function App() {
           <button type="button" className="secondary" onClick={() => void syncPublicRsaConfig()}>
             Fetch and cache public RSA config
           </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={registering || !config.ownerUserId?.trim()}
+            onClick={() => void registerDevice()}
+          >
+            {registering ? 'Registering device...' : 'Register device (development only)'}
+          </button>
+          <p className="config-status">
+            Device registration:{' '}
+            {registrationVerified
+              ? `Registered as ${config.registration?.deviceId ?? config.deviceId}`
+              : 'Not registered; this device is not transmission-ready'}
+          </p>
           <p className="config-status">
             Public encryption key: {config.rsaPublicKeyPem ? 'Cached locally' : 'Not cached'}
           </p>
@@ -196,11 +261,11 @@ export default function App() {
           {!reviewing ? (
             <>
               <label>
-                Recipient account or VPA
+                Recipient Account ID
                 <input
                   value={recipientAccountId}
                   onChange={(event) => setRecipientAccountId(event.target.value)}
-                  placeholder="recipient@syncpay"
+                  placeholder="account-recipient"
                 />
               </label>
               <label>
