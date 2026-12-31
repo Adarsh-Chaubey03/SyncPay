@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
   BridgeCollectedPacket,
+  BridgeUpload,
   GossipRoundResult,
   MeshSimulationState,
   OfflineQueuedPacket,
@@ -27,7 +28,7 @@ async function meshRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? '';
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...init?.headers },
   });
   if (!response.ok) {
     let message = `MESH_API_REQUEST_FAILED_${response.status}`;
@@ -89,6 +90,21 @@ export default function App() {
   const [bridgeDeviceId, setBridgeDeviceId] = useState('');
   const [collectedPackets, setCollectedPackets] = useState<BridgeCollectedPacket[]>([]);
   const [lastGossipRound, setLastGossipRound] = useState<GossipRoundResult>();
+  const [bridgeUpload, setBridgeUpload] = useState<BridgeUpload>();
+  const [bridgeUploadBusy, setBridgeUploadBusy] = useState(false);
+  const [phase7Error, setPhase7Error] = useState('');
+  const [accounts, setAccounts] = useState<
+    Array<{ accountId: string; currency: string; balanceMinor: number; status: string }>
+  >([]);
+  const [transactions, setTransactions] = useState<
+    Array<{
+      transactionId: string;
+      status: 'PENDING' | 'SETTLED' | 'REJECTED';
+      failureCode?: string;
+      amountMinor: number;
+      currency: string;
+    }>
+  >([]);
 
   useEffect(() => {
     void queue
@@ -332,6 +348,81 @@ export default function App() {
       );
       setCollectedPackets(result.packets);
     }, 'Bridge collection completed; no upload or settlement was performed.');
+  }
+
+  async function uploadCollectedPackets(): Promise<void> {
+    if (!bridgeDeviceId || collectedPackets.length === 0) return;
+    setBridgeUploadBusy(true);
+    setPhase7Error('');
+    try {
+      const response = await meshRequest<{ ok: true; data: BridgeUpload }>('/api/bridge/ingest', {
+        method: 'POST',
+        body: JSON.stringify({
+          packets: collectedPackets.map((packet) => ({
+            packetId: packet.packetId,
+            instructionId: packet.instructionId,
+            ciphertextHash: packet.ciphertextHash,
+            encryptedEnvelope: packet.encryptedEnvelope,
+            envelopeFingerprint: packet.envelopeFingerprint,
+          })),
+        }),
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer syncpay-dev-bridge-token',
+          'x-syncpay-bridge-device-id': bridgeDeviceId,
+        },
+      });
+      setBridgeUpload(response.data);
+      await refreshPhase7Status(response.data.uploadId);
+    } catch (caught) {
+      setPhase7Error(caught instanceof Error ? caught.message : 'BRIDGE_UPLOAD_FAILED');
+    } finally {
+      setBridgeUploadBusy(false);
+    }
+  }
+
+  async function refreshPhase7Status(uploadId?: string): Promise<void> {
+    try {
+      if (uploadId) {
+        const uploadResponse = await meshRequest<{ ok: true; data: BridgeUpload }>(
+          `/api/bridge/uploads/${encodeURIComponent(uploadId)}`,
+          {
+            headers: {
+              authorization: 'Bearer syncpay-dev-bridge-token',
+              'x-syncpay-bridge-device-id': bridgeDeviceId,
+            },
+          },
+        );
+        setBridgeUpload(uploadResponse.data);
+      }
+      const accountResponse = await meshRequest<{
+        ok: true;
+        data: {
+          items: Array<{
+            accountId: string;
+            currency: string;
+            balanceMinor: number;
+            status: string;
+          }>;
+        };
+      }>('/api/accounts');
+      setAccounts(accountResponse.data.items);
+      const transactionResponse = await meshRequest<{
+        ok: true;
+        data: {
+          items: Array<{
+            transactionId: string;
+            status: 'PENDING' | 'SETTLED' | 'REJECTED';
+            failureCode?: string;
+            amountMinor: number;
+            currency: string;
+          }>;
+        };
+      }>('/api/transactions');
+      setTransactions(transactionResponse.data.items);
+    } catch (caught) {
+      setPhase7Error(caught instanceof Error ? caught.message : 'PHASE7_STATUS_UNAVAILABLE');
+    }
   }
 
   const selectedPacket = packets.find((packet) => packet.packetId === selectedPacketId);
@@ -749,10 +840,43 @@ export default function App() {
               Collect held packets
             </button>
             {collectedPackets.length > 0 && (
-              <p className="config-status">
-                Collected packet references:{' '}
-                {collectedPackets.map((packet) => packet.packetId).join(', ')}
-              </p>
+              <>
+                <p className="config-status">
+                  Collected packet references:{' '}
+                  {collectedPackets.map((packet) => packet.packetId).join(', ')}
+                </p>
+                <button
+                  type="button"
+                  disabled={bridgeUploadBusy || !online}
+                  onClick={() => void uploadCollectedPackets()}
+                >
+                  {bridgeUploadBusy ? 'Uploading...' : 'Upload collected packets'}
+                </button>
+              </>
+            )}
+            {phase7Error && <p className="error">{phase7Error}</p>}
+            {bridgeUpload && (
+              <div role="status" className="config-status">
+                <p>
+                  Upload <strong>{bridgeUpload.uploadId}</strong>: {bridgeUpload.status}
+                </p>
+                <ul className="mesh-list">
+                  {bridgeUpload.packetResults.map((result) => (
+                    <li key={result.packetId}>
+                      {result.packetId}: {result.status}
+                      {result.failureCode ? ` · ${result.failureCode}` : ''}
+                      {result.transactionId ? ` · transaction ${result.transactionId}` : ''}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => void refreshPhase7Status(bridgeUpload.uploadId)}
+                >
+                  Refresh processing and ledger
+                </button>
+              </div>
             )}
           </section>
         </div>
@@ -799,6 +923,33 @@ export default function App() {
               </ul>
             </div>
           </div>
+        )}
+        <h3>Simulated ledger and balances</h3>
+        {accounts.length === 0 ? (
+          <p className="empty">No account balances loaded.</p>
+        ) : (
+          <ul className="mesh-list">
+            {accounts.map((account) => (
+              <li key={account.accountId}>
+                <strong>{account.accountId}</strong> · {account.status} · {account.currency}{' '}
+                {account.balanceMinor} minor units
+              </li>
+            ))}
+          </ul>
+        )}
+        {transactions.length > 0 && (
+          <>
+            <h4>Latest simulated transactions</h4>
+            <ul className="mesh-list">
+              {transactions.map((transaction) => (
+                <li key={transaction.transactionId}>
+                  <strong>{transaction.transactionId}</strong> · {transaction.status} ·{' '}
+                  {transaction.amountMinor} {transaction.currency}
+                  {transaction.failureCode ? ` · ${transaction.failureCode}` : ''}
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </section>
     </main>
