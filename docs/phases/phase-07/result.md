@@ -116,4 +116,6 @@ No push or CI run was performed.
 
 ## 12. Commit hashes
 
-Phase 7 commit hashes are to be added after the meaningful implementation commits.
+- `bcf2647` — backend and shared Phase 7 settlement pipeline
+- `3fba0cc` — React dashboard bridge workflow
+- `6d477ee` — Phase 7 design and execution documentation
