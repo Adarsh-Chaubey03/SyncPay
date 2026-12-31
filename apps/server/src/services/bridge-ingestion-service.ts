@@ -19,6 +19,7 @@ import { DeviceModel } from '../models/device.model.js';
 type BridgeIngestionDependencies = {
   rsaKeys: RsaKeyManager;
   redis: RedisCoordinator;
+  processor?: Pick<PaymentInstructionProcessor, 'process'>;
 };
 
 const PERMANENT_CODES = new Set([
@@ -59,7 +60,8 @@ export class BridgeIngestionService {
   private readonly processor: PaymentInstructionProcessor;
 
   constructor(private readonly dependencies: BridgeIngestionDependencies) {
-    this.processor = new PaymentInstructionProcessor(dependencies.rsaKeys);
+    this.processor = dependencies.processor as PaymentInstructionProcessor
+      ?? new PaymentInstructionProcessor(dependencies.rsaKeys);
   }
 
   async submit(

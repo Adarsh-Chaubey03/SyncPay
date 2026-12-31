@@ -119,3 +119,14 @@ No push or CI run was performed.
 - `bcf2647` — backend and shared Phase 7 settlement pipeline
 - `3fba0cc` — React dashboard bridge workflow
 - `6d477ee` — Phase 7 design and execution documentation
+
+
+## 13. Phase 7 remediation
+
+The remediation corrects the primary ingestion route registration so both `POST /api/bridge/ingest` and the compatibility `POST /api/bridge/uploads` are registered at application construction time. The dashboard's account and transaction visibility endpoints now require the same development bridge authentication as upload-status access.
+
+Redis lock acquisition reports `ACQUIRED`, `CONTENDED`, or `UNAVAILABLE`. Both contention and Redis unavailability continue through MongoDB-backed idempotency and transaction constraints; Redis remains an optimization and is never treated as the financial authority. Lock release occurs only when the caller acquired the lock.
+
+Permanent cryptographic validation failures are persisted as terminal idempotency rejections, not as ledger transactions. A transaction record requires a verified instruction and trusted account references; creating a financial ledger row from unauthenticated or invalid signed payload data would be unsafe. Replays return the same rejection reason. Financial rejections after successful cryptographic verification (for example insufficient balance) remain durable `REJECTED` transaction records.
+
+The CI workflow now starts a MongoDB replica set and runs settlement integration tests for successful settlement, idempotent replay, insufficient balance, transaction rollback after a forced credit-write failure, and concurrent duplicate submissions. These tests exercise the real MongoDB transaction path. They do not represent real-money settlement or bank integration.

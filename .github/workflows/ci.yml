@@ -39,3 +39,27 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --name syncpay-mongo -p 27017:27017 mongo:8.0 mongod --replSet rs0 --bind_ip_all
+          for attempt in $(seq 1 30); do
+            if docker exec syncpay-mongo mongosh --quiet --eval "db.adminCommand({ ping: 1 }).ok" | grep -q 1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec syncpay-mongo mongosh --quiet --eval "rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]})"
+          for attempt in $(seq 1 30); do
+            if docker exec syncpay-mongo mongosh --quiet --eval "rs.status().myState" | grep -q 1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "MongoDB replica set did not become PRIMARY" >&2
+          exit 1
+
+      - name: MongoDB settlement integration tests
+        env:
+          SYNC_PAY_MONGO_INTEGRATION_URI: mongodb://127.0.0.1:27017/syncpay_test?replicaSet=rs0
+        run: pnpm --filter @syncpay/server test:integration

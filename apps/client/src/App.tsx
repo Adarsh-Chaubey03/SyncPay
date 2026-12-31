@@ -405,7 +405,12 @@ export default function App() {
             status: string;
           }>;
         };
-      }>('/api/accounts');
+      }>('/api/accounts', {
+        headers: {
+          authorization: 'Bearer syncpay-dev-bridge-token',
+          'x-syncpay-bridge-device-id': bridgeDeviceId,
+        },
+      });
       setAccounts(accountResponse.data.items);
       const transactionResponse = await meshRequest<{
         ok: true;
@@ -418,7 +423,12 @@ export default function App() {
             currency: string;
           }>;
         };
-      }>('/api/transactions');
+      }>('/api/transactions', {
+        headers: {
+          authorization: 'Bearer syncpay-dev-bridge-token',
+          'x-syncpay-bridge-device-id': bridgeDeviceId,
+        },
+      });
       setTransactions(transactionResponse.data.items);
     } catch (caught) {
       setPhase7Error(caught instanceof Error ? caught.message : 'PHASE7_STATUS_UNAVAILABLE');

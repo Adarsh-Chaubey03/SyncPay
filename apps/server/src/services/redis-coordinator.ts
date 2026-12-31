@@ -1,5 +1,7 @@
 import { Redis } from 'ioredis';
 
+export type RedisLockResult = 'ACQUIRED' | 'CONTENDED' | 'UNAVAILABLE';
+
 export class RedisCoordinator {
   private readonly redis: Redis;
 
@@ -13,14 +15,15 @@ export class RedisCoordinator {
     });
   }
 
-  async acquire(key: string, owner: string, ttlMilliseconds = 30_000): Promise<boolean> {
+  async acquire(key: string, owner: string, ttlMilliseconds = 30_000): Promise<RedisLockResult> {
     try {
       if (this.redis.status === 'wait') await this.redis.connect();
-      if (!['ready', 'connecting'].includes(this.redis.status)) await this.redis.connect();
+      if (this.redis.status !== 'ready') return 'UNAVAILABLE';
       const acquired = await this.redis.set(key, owner, 'PX', ttlMilliseconds, 'NX');
-      return acquired === 'OK';
+      if (acquired === 'OK') return 'ACQUIRED';
+      return acquired === null ? 'CONTENDED' : 'UNAVAILABLE';
     } catch {
-      return false;
+      return 'UNAVAILABLE';
     }
   }
 
