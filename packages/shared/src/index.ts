@@ -6,6 +6,7 @@ export * from './contracts/crypto.js';
 export * from './contracts/device.js';
 export * from './contracts/idempotency.js';
 export * from './contracts/mesh-packet.js';
+export * from './contracts/mesh-simulation.js';
 export * from './contracts/payment-instruction.js';
 export * from './contracts/transaction.js';
 export * from './contracts/user.js';
