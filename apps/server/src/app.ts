@@ -23,7 +23,9 @@ export function createApp(
   app.use(express.json({ limit: '1mb' }));
   app.use(healthRouter);
   app.use(createCryptoRouter(rsaKeys, env));
-  app.use(createMeshRouter(meshSimulation));
+  if (env.NODE_ENV !== 'production') {
+    app.use(createMeshRouter(meshSimulation));
+  }
   app.use(errorHandler);
 
   return app;

@@ -4,8 +4,8 @@
 
 - Added a process-local simulated-device registry with symmetric peer links, availability controls, role-aware bridge behavior, and defensive state copies.
 - Extended persisted `MeshPacket` records with simulation source, current holders, forwarding history, and bridge collection IDs.
-- Implemented deterministic serialized gossip rounds with per-device deduplication, atomic conditional forwarding writes, one-hop TTL decrement, absolute payment-instruction expiry checks, and bridge collection.
-- Added REST controls and state endpoints for simulated devices, peers, packet injection, gossip, and bridge collection. Added matching OpenAPI 3.1 contracts.
+- Implemented deterministic serialized gossip rounds with per-device deduplication, atomic conditional forwarding writes, one-hop TTL decrement, absolute payment-instruction expiry checks, and multi-bridge collection. Bridge devices are terminal collection sinks; other relay branches continue after a bridge receives a packet.
+- Added REST controls and state endpoints for simulated devices, peers, packet injection, gossip, and bridge collection. Added matching OpenAPI 3.1 contracts. The application does not mount these unauthenticated controls in production.
 - Added dashboard controls and five-second state polling, with topology, packet hops/TTL/holders, bridge collection, round outcomes, and explicit error display.
 - Documented that only an already server-persisted Phase 5 packet can be injected; local IndexedDB packets are not uploaded by this phase.
 
@@ -27,7 +27,7 @@ The server test runner emits an existing `ts-jest` warning that `isolatedModules
 
 - Device and peer topology is held in process memory and is lost on server restart.
 - Packet simulation state is stored in MongoDB. Forwarding writes are conditional single-document updates; no MongoDB replica-set or multi-document transaction integration test was run.
-- Mesh routes are unauthenticated development simulation controls. They do not authenticate device identities or bridges.
+- Mesh routes remain unauthenticated development simulation controls, but are now mounted only outside production; production requests receive 404. This is not a substitute for device or bridge authentication.
 - Bridge collection returns encrypted packet references only; it does not upload, acknowledge, decrypt, or settle payments.
 - No radio transport, Socket.IO transport, Phase 7 ingestion, settlement, balance mutation, or financial success notification was added.
 
@@ -40,3 +40,10 @@ The server test runner emits an existing `ts-jest` warning that `isolatedModules
 - `b6f38ca` — `feat: add mesh simulation dashboard controls`
 
 The branch remains local; no push or merge was performed.
+
+
+## Remediation
+
+- Production-mode route mounting is disabled and covered by route-level regression tests.
+- Gossip continues across non-bridge relay holders after a bridge receives a packet. Bridge devices are terminal sinks and do not relay. A packet can be collected once by each reachable bridge, subject to its packet-wide TTL and absolute instruction expiry.
+- Added a service regression test with two directly reachable bridges, verifying both receive and independently collect the encrypted packet reference.

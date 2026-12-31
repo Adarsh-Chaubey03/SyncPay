@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import request from 'supertest';
 import type { BridgeCollectedPacket, MeshSimulationPacket } from '@syncpay/shared';
 import { createApp } from '../src/app.js';
@@ -42,6 +43,26 @@ function createTestApp() {
 }
 
 describe('mesh simulation routes', () => {
+  it('does not mount unauthenticated mesh controls in production', async () => {
+    const keys = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const app = createApp({
+      NODE_ENV: 'production',
+      SYNC_PAY_RSA_PRIVATE_KEY_PEM: keys.privateKey,
+      SYNC_PAY_RSA_PUBLIC_KEY_PEM: keys.publicKey,
+    });
+
+    await request(app).get('/api/mesh/devices').expect(404);
+    await request(app)
+      .post('/api/mesh/devices')
+      .send({ deviceId: 'attacker-device', role: 'BRIDGE' })
+      .expect(404);
+  });
+
+
   it('registers devices, updates availability, connects peers, and lists simulation state', async () => {
     const { app } = createTestApp();
     const sender = await request(app)

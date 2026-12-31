@@ -163,11 +163,16 @@ export class MeshSimulationService {
         }
         continue;
       }
-      if (packet.status !== 'INJECTED' && packet.status !== 'RELAYED') continue;
+      if (
+        packet.status !== 'INJECTED' &&
+        packet.status !== 'RELAYED' &&
+        packet.status !== 'HELD_BY_BRIDGE'
+      ) continue;
       const holders = packet.simulation?.holderDeviceIds ?? [];
       const roundHolders = [...holders].sort((left, right) => left.localeCompare(right));
       for (const fromDeviceId of roundHolders) {
         const source = this.devices.get(fromDeviceId);
+        if (source?.bridgeEnabled) continue;
         const peerIds = source?.connectedPeerIds ?? [];
         for (const toDeviceId of peerIds) {
           if (!source || source.availability !== 'AVAILABLE') {
@@ -230,7 +235,7 @@ export class MeshSimulationService {
             break;
           }
 
-          const status = target.bridgeEnabled
+          const status = target.bridgeEnabled || packet.status === 'HELD_BY_BRIDGE'
             ? 'HELD_BY_BRIDGE'
             : packet.ttlRemaining === 1
               ? 'TTL_EXPIRED'
@@ -254,11 +259,7 @@ export class MeshSimulationService {
               reason: 'DUPLICATE',
             });
             packet = (await this.packets.get(packet.packetId)) ?? packet;
-            if (
-              packet.status === 'TTL_EXPIRED' ||
-              packet.status === 'HELD_BY_BRIDGE' ||
-              packet.ttlRemaining <= 0
-            ) {
+            if (packet.status === 'TTL_EXPIRED' || packet.ttlRemaining <= 0) {
               break;
             }
             continue;
@@ -274,15 +275,19 @@ export class MeshSimulationService {
             status,
             ttlRemaining: packet.ttlRemaining,
           });
-          if (packet.status === 'TTL_EXPIRED' || packet.status === 'HELD_BY_BRIDGE') break;
+          if (packet.status === 'TTL_EXPIRED' || packet.ttlRemaining <= 0) break;
         }
-        if (packet.status === 'TTL_EXPIRED' || packet.status === 'HELD_BY_BRIDGE') break;
+        if (packet.status === 'TTL_EXPIRED' || packet.ttlRemaining <= 0) break;
       }
     }
     return { forwarded, expired, outcomes };
   }
 
   private assertForwardTransition(from: MeshPacketStatus, to: MeshPacketStatus): void {
+    if (from === 'HELD_BY_BRIDGE') {
+      assertTransition(from, to);
+      return;
+    }
     if (from === 'INJECTED' || from === 'RELAYED') assertTransition(from, 'FORWARDING');
     if (from === 'FORWARDING') assertTransition(from, to);
     else assertTransition('FORWARDING', to);
