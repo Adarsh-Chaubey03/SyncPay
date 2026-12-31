@@ -24,4 +24,4 @@ Phase 6 implements software simulation only. It does not implement real radio ne
 
 ## Status
 
-Design documented; implementation and validation results will be recorded in `result.md` after execution. No feature should be marked complete until it is implemented and tested.
+Phase 6 implementation and validation are complete. See [result.md](./result.md) for delivered behavior, validation evidence, and remaining runtime boundaries.
