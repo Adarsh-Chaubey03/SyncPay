@@ -28,7 +28,7 @@ const fingerprint = { algorithm: 'SHA-256' as const, value: 'b'.repeat(64) };
 
 integrationDescribe('bridge settlement MongoDB replica-set integration', () => {
   beforeAll(async () => {
-    await mongoose.connect(mongoUri!);
+    await mongoose.connect(mongoUri!, { serverSelectionTimeoutMS: 15_000 });
     await Promise.all([
       AccountModel.syncIndexes(),
       BridgeUploadModel.syncIndexes(),
@@ -37,7 +37,7 @@ integrationDescribe('bridge settlement MongoDB replica-set integration', () => {
       PaymentInstructionModel.syncIndexes(),
       TransactionModel.syncIndexes(),
     ]);
-  });
+  }, 30_000);
 
   beforeEach(async () => {
     await Promise.all([
@@ -52,7 +52,7 @@ integrationDescribe('bridge settlement MongoDB replica-set integration', () => {
 
   afterAll(async () => {
     await mongoose.disconnect();
-  });
+  }, 30_000);
 
   async function createScenario(senderBalance: number, amountMinor: number, suffix: string) {
     const sender = await AccountModel.create({
