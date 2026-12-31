@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SyncPay API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Contract-only HTTP surface for the SyncPay payment simulation. No business
     endpoints or authentication operations are implemented by this specification.
@@ -654,12 +654,15 @@ components:
     ProcessPaymentRequest:
       type: object
       additionalProperties: false
-      required: [envelope, fingerprint]
+      required: [envelope, fingerprint, ciphertextHash]
       properties:
         envelope:
           $ref: '#/components/schemas/EncryptedEnvelope'
         fingerprint:
           $ref: '#/components/schemas/EnvelopeFingerprint'
+        ciphertextHash:
+          type: string
+          pattern: '^[a-fA-F0-9]{64}$'
     EncryptedEnvelope:
       type: object
       additionalProperties: false

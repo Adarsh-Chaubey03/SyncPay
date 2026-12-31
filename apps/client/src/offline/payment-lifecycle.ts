@@ -4,6 +4,7 @@ import type {
   MeshPacketStatus,
   PaymentInstructionStatus,
 } from '@syncpay/shared';
+import { MESH_PACKET_TRANSITIONS, PAYMENT_INSTRUCTION_TRANSITIONS } from '@syncpay/shared';
 
 export const LOCAL_PAYMENT_TRANSITIONS: Record<
   LocalPaymentInstructionStatus,
@@ -25,6 +26,18 @@ export const LOCAL_PACKET_TRANSITIONS: Record<LocalPacketStatus, readonly LocalP
   DISCARDED: [],
 };
 
+export const LOCAL_TO_SHARED_PACKET_STATUS: Record<
+  LocalPacketStatus,
+  MeshPacketStatus | undefined
+> = {
+  QUEUED: undefined,
+  TRANSMISSION_PENDING: undefined,
+  UPLOAD_FAILED: 'UPLOAD_FAILED',
+  UPLOAD_ACKNOWLEDGED: 'UPLOAD_ACKNOWLEDGED',
+  TTL_EXPIRED: 'TTL_EXPIRED',
+  DISCARDED: undefined,
+};
+
 export function assertLocalPaymentTransition(
   from: LocalPaymentInstructionStatus,
   to: LocalPaymentInstructionStatus,
@@ -43,14 +56,16 @@ export function assertLocalPacketTransition(from: LocalPacketStatus, to: LocalPa
 }
 
 export function assertSharedMeshTransition(from: MeshPacketStatus, to: MeshPacketStatus): void {
-  void from;
-  void to;
+  if (!MESH_PACKET_TRANSITIONS[from].some((candidate) => candidate === to)) {
+    throw new Error(`INVALID_SHARED_MESH_TRANSITION:${from}->${to}`);
+  }
 }
 
 export function assertSharedPaymentTransition(
   from: PaymentInstructionStatus,
   to: PaymentInstructionStatus,
 ): void {
-  void from;
-  void to;
+  if (!PAYMENT_INSTRUCTION_TRANSITIONS[from].some((candidate) => candidate === to)) {
+    throw new Error(`INVALID_SHARED_PAYMENT_TRANSITION:${from}->${to}`);
+  }
 }

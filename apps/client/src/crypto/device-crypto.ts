@@ -15,6 +15,8 @@ type Ed25519Subtle = {
 };
 
 const subtle = globalThis.crypto.subtle as unknown as Ed25519Subtle & SubtleCrypto;
+const DEVICE_KEY_DATABASE = 'syncpay-dev-device-keys';
+const DEVICE_KEY_STORE = 'devices';
 
 function u32(value: number): Uint8Array {
   const out = new Uint8Array(4);
@@ -91,41 +93,111 @@ export async function generateEd25519Identity(): Promise<
   return { ...pair, privateJwk };
 }
 
-export async function savePrivateKey(deviceId: string, privateJwk: JsonWebKey): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const request = indexedDB.open('syncpay-dev-device-keys', 1);
+function openDeviceKeyDatabase(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') throw new Error('INDEXED_DB_UNAVAILABLE');
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DEVICE_KEY_DATABASE, 1);
+    let settled = false;
     request.onupgradeneeded = () => {
-      request.result.createObjectStore('devices');
+      if (!request.result.objectStoreNames.contains(DEVICE_KEY_STORE)) {
+        request.result.createObjectStore(DEVICE_KEY_STORE);
+      }
     };
-    request.onerror = () => reject(request.error);
+    request.onerror = () => {
+      if (settled) return;
+      settled = true;
+      reject(request.error ?? new Error('DEVICE_KEY_DB_OPEN_FAILED'));
+    };
+    request.onblocked = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('DEVICE_KEY_DB_UPGRADE_BLOCKED'));
+    };
     request.onsuccess = () => {
-      const transaction = request.result.transaction('devices', 'readwrite');
-      transaction.objectStore('devices').put(privateJwk, deviceId);
-      transaction.oncomplete = () => {
+      if (settled) {
         request.result.close();
-        resolve();
-      };
-      transaction.onerror = () => reject(transaction.error);
+        return;
+      }
+      settled = true;
+      resolve(request.result);
     };
   });
 }
 
-export async function loadPrivateKey(deviceId: string): Promise<CryptoKey | undefined> {
-  const jwk = await new Promise<JsonWebKey | undefined>((resolve, reject) => {
-    const request = indexedDB.open('syncpay-dev-device-keys', 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore('devices');
-    };
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const transaction = request.result.transaction('devices', 'readonly');
-      const getRequest = transaction.objectStore('devices').get(deviceId);
-      getRequest.onsuccess = () => resolve(getRequest.result as JsonWebKey | undefined);
-      getRequest.onerror = () => reject(getRequest.error);
-    };
+function waitForTransaction(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error('DEVICE_KEY_DB_TRANSACTION_ABORTED'));
   });
+}
+
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('DEVICE_KEY_DB_REQUEST_FAILED'));
+  });
+}
+
+function normalizedKeyStorageError(error: unknown): unknown {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    error.name === 'QuotaExceededError'
+  ) {
+    return new Error('STORAGE_QUOTA_EXCEEDED');
+  }
+  return error;
+}
+
+async function loadPrivateJwk(deviceId: string): Promise<JsonWebKey | undefined> {
+  const database = await openDeviceKeyDatabase();
+  try {
+    const transaction = database.transaction(DEVICE_KEY_STORE, 'readonly');
+    const done = waitForTransaction(transaction);
+    void done.catch(() => undefined);
+    const jwk = await requestResult<JsonWebKey | undefined>(
+      transaction.objectStore(DEVICE_KEY_STORE).get(deviceId),
+    );
+    await done;
+    return jwk;
+  } finally {
+    database.close();
+  }
+}
+
+export async function savePrivateKey(deviceId: string, privateJwk: JsonWebKey): Promise<void> {
+  const database = await openDeviceKeyDatabase();
+  try {
+    const transaction = database.transaction(DEVICE_KEY_STORE, 'readwrite');
+    const done = waitForTransaction(transaction);
+    void done.catch(() => undefined);
+    transaction.objectStore(DEVICE_KEY_STORE).put(privateJwk, deviceId);
+    await done;
+  } catch (error) {
+    throw normalizedKeyStorageError(error);
+  } finally {
+    database.close();
+  }
+}
+
+export async function loadPrivateKey(deviceId: string): Promise<CryptoKey | undefined> {
+  const jwk = await loadPrivateJwk(deviceId);
   if (!jwk) return undefined;
   return subtle.importKey('jwk', jwk, { name: 'Ed25519' }, false, ['sign']);
+}
+
+export async function loadPublicKey(deviceId: string): Promise<CryptoKey> {
+  const jwk = await loadPrivateJwk(deviceId);
+  if (!jwk?.x || !jwk.crv || !jwk.kty) throw new Error('LOCAL_SIGNING_IDENTITY_UNAVAILABLE');
+  return subtle.importKey(
+    'jwk',
+    { kty: jwk.kty, crv: jwk.crv, x: jwk.x },
+    { name: 'Ed25519' },
+    true,
+    ['verify'],
+  );
 }
 
 export async function exportEd25519PublicPem(publicKey: CryptoKey): Promise<string> {

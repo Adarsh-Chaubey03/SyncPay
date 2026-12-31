@@ -26,6 +26,7 @@ export type OfflineQueuedPacket = {
   packetId: string;
   instructionId: string;
   ciphertextHash: string;
+  ciphertextHashVersion: 2;
   encryptedEnvelope: import('./contracts/crypto.js').EncryptedEnvelope;
   envelopeFingerprint: import('./contracts/crypto.js').EnvelopeFingerprint;
   hopCount: number;

@@ -5,6 +5,12 @@ import type {
   SignedPaymentInstruction,
   ValidationIssue,
 } from '@syncpay/shared';
+import {
+  canonicalizeEncryptedEnvelope,
+  DEFAULT_INSTRUCTION_TTL_SECONDS,
+  isAccountId,
+  MAX_INSTRUCTION_TTL_SECONDS,
+} from '@syncpay/shared';
 import { generateNonce } from './device-crypto.js';
 
 export type PaymentInput = {
@@ -19,6 +25,14 @@ export type OfflinePaymentConfig = {
   senderAccountId: string;
   deviceId: string;
   signingKeyId: string;
+  ownerUserId?: string;
+  registration?: {
+    deviceId: string;
+    ownerUserId: string;
+    signingKeyId: string;
+    publicKeyFingerprint: string;
+    registeredAt: string;
+  };
   currency: 'INR';
   rsaKeyId?: string;
   rsaPublicKeyPem?: string;
@@ -26,13 +40,17 @@ export type OfflinePaymentConfig = {
 
 export function validatePaymentInput(input: PaymentInput): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  if (!input.senderAccountId.trim()) {
-    issues.push({ field: 'senderAccountId', message: 'Sender account is required.' });
+  if (!isAccountId(input.senderAccountId.trim())) {
+    issues.push({
+      field: 'senderAccountId',
+      message: 'Sender account ID must be 1-128 letters, digits, or . _ : - characters.',
+    });
   }
-  if (!input.recipientAccountId.trim()) {
-    issues.push({ field: 'recipientAccountId', message: 'Recipient account or VPA is required.' });
-  } else if (input.recipientAccountId.trim().length > 512) {
-    issues.push({ field: 'recipientAccountId', message: 'Recipient is too long.' });
+  if (!isAccountId(input.recipientAccountId.trim())) {
+    issues.push({
+      field: 'recipientAccountId',
+      message: 'Recipient Account ID must be 1-128 letters, digits, or . _ : - characters.',
+    });
   }
   if (input.senderAccountId.trim() === input.recipientAccountId.trim()) {
     issues.push({ field: 'recipientAccountId', message: 'Sender and recipient must differ.' });
@@ -50,9 +68,14 @@ export function validatePaymentInput(input: PaymentInput): ValidationIssue[] {
   }
   if (
     input.ttlSeconds !== undefined &&
-    (!Number.isSafeInteger(input.ttlSeconds) || input.ttlSeconds <= 0)
+    (!Number.isSafeInteger(input.ttlSeconds) ||
+      input.ttlSeconds <= 0 ||
+      input.ttlSeconds > MAX_INSTRUCTION_TTL_SECONDS)
   ) {
-    issues.push({ field: 'ttlSeconds', message: 'TTL must be a positive whole number.' });
+    issues.push({
+      field: 'ttlSeconds',
+      message: `TTL must be a positive whole number no greater than ${MAX_INSTRUCTION_TTL_SECONDS} seconds.`,
+    });
   }
   return issues;
 }
@@ -63,7 +86,7 @@ export function generateInstructionId(): string {
 
 export function createCanonicalInstruction(
   input: PaymentInput,
-  ttlSeconds = 15 * 60,
+  ttlSeconds = input.ttlSeconds ?? DEFAULT_INSTRUCTION_TTL_SECONDS,
 ): CanonicalPaymentInstruction {
   const issues = validatePaymentInput({ ...input, ttlSeconds });
   if (issues.length > 0) throw new Error(issues.map((issue) => issue.message).join(' '));
@@ -80,33 +103,25 @@ export function createCanonicalInstruction(
   };
 }
 
-function canonicalEnvelopeJson(envelope: EncryptedEnvelope): string {
-  return JSON.stringify({
-    envelopeVersion: envelope.envelopeVersion,
-    asymAlgorithm: envelope.asymAlgorithm,
-    symAlgorithm: envelope.symAlgorithm,
-    rsaKeyId: envelope.rsaKeyId,
-    encryptedAesKeyBase64: envelope.encryptedAesKeyBase64,
-    ivBase64: envelope.ivBase64,
-    ciphertextBase64: envelope.ciphertextBase64,
-    authTagBase64: envelope.authTagBase64,
-    canonicalizationVersion: envelope.canonicalizationVersion,
-  });
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+async function sha256Hex(value: BufferSource): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', value);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export async function computeEnvelopeFingerprint(
   envelope: EncryptedEnvelope,
 ): Promise<EnvelopeFingerprint> {
-  return { algorithm: 'SHA-256', value: await sha256Hex(canonicalEnvelopeJson(envelope)) };
+  return {
+    algorithm: 'SHA-256',
+    value: await sha256Hex(new TextEncoder().encode(canonicalizeEncryptedEnvelope(envelope))),
+  };
 }
 
 export async function computeCiphertextHash(envelope: EncryptedEnvelope): Promise<string> {
-  return sha256Hex(canonicalEnvelopeJson(envelope));
+  const ciphertext = Uint8Array.from(atob(envelope.ciphertextBase64), (character) =>
+    character.charCodeAt(0),
+  );
+  return sha256Hex(ciphertext);
 }
 
 export function validateSignedInstruction(
@@ -117,8 +132,8 @@ export function validateSignedInstruction(
     throw new Error('UNSUPPORTED_CANONICALIZATION_VERSION');
   if (
     !instruction.instructionId ||
-    !instruction.senderAccountId ||
-    !instruction.recipientAccountId ||
+    !isAccountId(instruction.senderAccountId) ||
+    !isAccountId(instruction.recipientAccountId) ||
     instruction.senderAccountId === instruction.recipientAccountId ||
     !Number.isSafeInteger(instruction.amountMinor) ||
     instruction.amountMinor <= 0 ||
@@ -135,5 +150,11 @@ export function validateSignedInstruction(
   if (expiresAt.getTime() <= now) throw new Error('INSTRUCTION_EXPIRED');
   if (!instruction.signingDeviceId || !instruction.signingKeyId || !instruction.signatureBase64) {
     throw new Error('INVALID_SIGNED_INSTRUCTION');
+  }
+  const signedAt = new Date(instruction.signedAt);
+  if (Number.isNaN(signedAt.getTime())) throw new Error('INVALID_SIGNING_TIMESTAMP');
+  const ttlSeconds = (expiresAt.getTime() - signedAt.getTime()) / 1000;
+  if (ttlSeconds <= 0 || ttlSeconds > MAX_INSTRUCTION_TTL_SECONDS) {
+    throw new Error('INVALID_INSTRUCTION_TTL');
   }
 }

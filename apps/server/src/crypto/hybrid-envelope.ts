@@ -8,6 +8,7 @@ import {
   type KeyObject,
   constants,
 } from 'node:crypto';
+import { canonicalizeEncryptedEnvelope } from '@syncpay/shared';
 import type { EncryptedEnvelope, EnvelopeFingerprint } from '@syncpay/shared';
 
 export const ENVELOPE_VERSION = 1 as const;
@@ -18,21 +19,18 @@ function base64(value: Buffer): string {
 }
 
 export function computeEnvelopeFingerprint(envelope: EncryptedEnvelope): EnvelopeFingerprint {
-  const canonical = JSON.stringify({
-    envelopeVersion: envelope.envelopeVersion,
-    asymAlgorithm: envelope.asymAlgorithm,
-    symAlgorithm: envelope.symAlgorithm,
-    rsaKeyId: envelope.rsaKeyId,
-    encryptedAesKeyBase64: envelope.encryptedAesKeyBase64,
-    ivBase64: envelope.ivBase64,
-    ciphertextBase64: envelope.ciphertextBase64,
-    authTagBase64: envelope.authTagBase64,
-    canonicalizationVersion: envelope.canonicalizationVersion,
-  });
   return {
     algorithm: 'SHA-256',
-    value: createHash('sha256').update(canonical, 'utf8').digest('hex'),
+    value: createHash('sha256')
+      .update(canonicalizeEncryptedEnvelope(envelope), 'utf8')
+      .digest('hex'),
   };
+}
+
+export function computeCiphertextHash(envelope: EncryptedEnvelope): string {
+  return createHash('sha256')
+    .update(Buffer.from(envelope.ciphertextBase64, 'base64'))
+    .digest('hex');
 }
 
 export function encryptSignedInstruction(
@@ -99,6 +97,8 @@ export function validateEnvelope(envelope: EncryptedEnvelope): void {
     envelope.encryptedAesKeyBase64,
   ]) {
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(value)) throw new Error('INVALID_ENVELOPE_BASE64');
+    const decoded = Buffer.from(value, 'base64');
+    if (decoded.toString('base64') !== value) throw new Error('INVALID_ENVELOPE_BASE64');
   }
 }
 

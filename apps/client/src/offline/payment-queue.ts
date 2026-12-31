@@ -4,10 +4,11 @@ import type {
   OfflineQueuedPacket,
 } from '@syncpay/shared';
 import type { OfflinePaymentConfig } from '../crypto/payment-crypto.js';
-import { assertLocalPacketTransition } from './payment-lifecycle.js';
+import { computeCiphertextHash } from '../crypto/payment-crypto.js';
+import { assertLocalPacketTransition, assertLocalPaymentTransition } from './payment-lifecycle.js';
 
 const DATABASE_NAME = 'syncpay-offline-payment-queue';
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 const PACKETS_STORE = 'queuedPackets';
 const PAYMENTS_STORE = 'paymentLifecycle';
 const CONFIG_STORE = 'offlineConfig';
@@ -19,17 +20,46 @@ export class DuplicateQueueEntryError extends Error {
   }
 }
 
+function normalizedStorageError(error: unknown): unknown {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    error.name === 'QuotaExceededError'
+  ) {
+    return new Error('STORAGE_QUOTA_EXCEEDED');
+  }
+  return error;
+}
+
 async function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (typeof indexedDB === 'undefined') throw new Error('INDEXED_DB_UNAVAILABLE');
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    let settled = false;
     request.onupgradeneeded = () => {
       const database = request.result;
       if (!database.objectStoreNames.contains(PACKETS_STORE)) {
-        const packets = database.createObjectStore(PACKETS_STORE, { keyPath: 'packetId' });
+        database.createObjectStore(PACKETS_STORE, { keyPath: 'packetId' });
+      }
+      const packets = request.transaction?.objectStore(PACKETS_STORE);
+      if (!packets) throw new Error('INDEXED_DB_UPGRADE_FAILED');
+      if (!packets.indexNames.contains('instructionId')) {
         packets.createIndex('instructionId', 'instructionId', { unique: true });
+      }
+      if (!packets.indexNames.contains('ciphertextHash')) {
         packets.createIndex('ciphertextHash', 'ciphertextHash', { unique: true });
+      }
+      if (!packets.indexNames.contains('status')) {
         packets.createIndex('status', 'status', { unique: false });
+      }
+      if (!packets.indexNames.contains('expiresAt')) {
         packets.createIndex('expiresAt', 'expiresAt', { unique: false });
+      }
+      if (!packets.indexNames.contains('ttlRemaining')) {
+        packets.createIndex('ttlRemaining', 'ttlRemaining', { unique: false });
+      }
+      if (!packets.indexNames.contains('createdAt')) {
         packets.createIndex('createdAt', 'createdAt', { unique: false });
       }
       if (!database.objectStoreNames.contains(PAYMENTS_STORE)) {
@@ -39,10 +69,32 @@ async function openDatabase(): Promise<IDBDatabase> {
         database.createObjectStore(CONFIG_STORE, { keyPath: 'key' });
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('INDEXED_DB_OPEN_FAILED'));
-    request.onblocked = () => reject(new Error('INDEXED_DB_UPGRADE_BLOCKED'));
+    request.onsuccess = () => {
+      if (settled) {
+        request.result.close();
+        return;
+      }
+      settled = true;
+      resolve(request.result);
+    };
+    request.onerror = () => {
+      if (settled) return;
+      settled = true;
+      reject(request.error ?? new Error('INDEXED_DB_OPEN_FAILED'));
+    };
+    request.onblocked = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('INDEXED_DB_UPGRADE_BLOCKED'));
+    };
   });
+  try {
+    await migrateCiphertextHashes(database);
+    return database;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
 }
 
 function transactionDone(transaction: IDBTransaction): Promise<void> {
@@ -50,125 +102,221 @@ function transactionDone(transaction: IDBTransaction): Promise<void> {
     transaction.oncomplete = () => resolve();
     transaction.onabort = () =>
       reject(transaction.error ?? new Error('INDEXED_DB_TRANSACTION_ABORTED'));
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('INDEXED_DB_TRANSACTION_FAILED'));
   });
 }
 
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('INDEXED_DB_REQUEST_FAILED'));
+  });
+}
+
+async function migrateCiphertextHashes(database: IDBDatabase): Promise<void> {
+  const marker = await withTransaction(database, [CONFIG_STORE], 'readonly', async (transaction) =>
+    requestResult<{ key: string; value: true } | undefined>(
+      transaction.objectStore(CONFIG_STORE).get('ciphertext-hash-v2-migrated'),
+    ),
+  );
+  if (marker?.value) return;
+
+  const existingPackets = await withTransaction(
+    database,
+    [PACKETS_STORE],
+    'readonly',
+    async (transaction) =>
+      requestResult<OfflineQueuedPacket[]>(transaction.objectStore(PACKETS_STORE).getAll()),
+  );
+  const migratedPackets = await Promise.all(
+    existingPackets
+      .filter((packet) => packet.ciphertextHashVersion !== 2)
+      .map(async (packet) => ({
+        ...packet,
+        ciphertextHash: await computeCiphertextHash(packet.encryptedEnvelope),
+        ciphertextHashVersion: 2 as const,
+      })),
+  );
+  try {
+    await withTransaction(
+      database,
+      [PACKETS_STORE, CONFIG_STORE],
+      'readwrite',
+      async (transaction) => {
+        const packets = transaction.objectStore(PACKETS_STORE);
+        for (const packet of migratedPackets) packets.put(packet);
+        transaction.objectStore(CONFIG_STORE).put({
+          key: 'ciphertext-hash-v2-migrated',
+          value: true,
+        });
+      },
+    );
+  } catch (error) {
+    if (error instanceof DuplicateQueueEntryError) {
+      throw new Error('CIPHERTEXT_HASH_MIGRATION_CONFLICT');
+    }
+    throw error;
+  }
+}
+
+async function withTransaction<T>(
+  database: IDBDatabase,
+  stores: string[],
+  mode: IDBTransactionMode,
+  operation: (transaction: IDBTransaction) => Promise<T>,
+): Promise<T> {
+  const transaction = database.transaction(stores, mode);
+  const done = transactionDone(transaction);
+  void done.catch(() => undefined);
+  try {
+    const result = await operation(transaction);
+    await done;
+    return result;
+  } catch (error) {
+    try {
+      transaction.abort();
+    } catch (abortError) {
+      if (!(abortError instanceof DOMException) || abortError.name !== 'InvalidStateError') {
+        throw abortError;
+      }
+    }
+    await done.catch(() => undefined);
+    if (error instanceof DOMException && error.name === 'ConstraintError') {
+      throw new DuplicateQueueEntryError('PACKET_INSTRUCTION_OR_CIPHERTEXT');
+    }
+    throw normalizedStorageError(error);
+  }
+}
+
+async function withDatabase<T>(operation: (database: IDBDatabase) => Promise<T>): Promise<T> {
+  const database = await openDatabase();
+  try {
+    return await operation(database);
+  } finally {
+    database.close();
+  }
+}
+
 async function duplicateCheck(store: IDBObjectStore, packet: OfflineQueuedPacket): Promise<void> {
-  const instructionRequest = store.index('instructionId').get(packet.instructionId);
-  const ciphertextRequest = store.index('ciphertextHash').get(packet.ciphertextHash);
-  await Promise.all([
-    new Promise<void>((resolve, reject) => {
-      instructionRequest.onsuccess = () => {
-        if (instructionRequest.result) reject(new DuplicateQueueEntryError('INSTRUCTION'));
-        else resolve();
-      };
-      instructionRequest.onerror = () => reject(instructionRequest.error);
-    }),
-    new Promise<void>((resolve, reject) => {
-      ciphertextRequest.onsuccess = () => {
-        if (ciphertextRequest.result) reject(new DuplicateQueueEntryError('CIPHERTEXT'));
-        else resolve();
-      };
-      ciphertextRequest.onerror = () => reject(ciphertextRequest.error);
-    }),
-  ]);
+  const instruction = await requestResult(store.index('instructionId').get(packet.instructionId));
+  if (instruction) throw new DuplicateQueueEntryError('INSTRUCTION');
+  const ciphertext = await requestResult(store.index('ciphertextHash').get(packet.ciphertextHash));
+  if (ciphertext) throw new DuplicateQueueEntryError('CIPHERTEXT');
+}
+
+function collectCursorValues<T>(
+  request: IDBRequest<IDBCursorWithValue | null>,
+  values: Map<string, T>,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    request.onerror = () => reject(request.error ?? new Error('INDEXED_DB_CURSOR_FAILED'));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) {
+        resolve();
+        return;
+      }
+      const packet = cursor.value as T & { packetId: string };
+      values.set(packet.packetId, packet);
+      cursor.continue();
+    };
+  });
 }
 
 export class OfflinePaymentQueue {
   async addPacket(packet: OfflineQueuedPacket, lifecycle: LocalPaymentLifecycle): Promise<void> {
-    const database = await openDatabase();
-    const transaction = database.transaction([PACKETS_STORE, PAYMENTS_STORE], 'readwrite');
-    const done = transactionDone(transaction);
-    void done.catch(() => undefined);
-    try {
-      const packets = transaction.objectStore(PACKETS_STORE);
-      await duplicateCheck(packets, packet);
-      packets.add(packet);
-      transaction.objectStore(PAYMENTS_STORE).put(lifecycle);
-      await done;
-    } catch (error) {
-      transaction.abort();
-      throw error;
-    } finally {
-      database.close();
-    }
+    await withDatabase((database) =>
+      withTransaction(
+        database,
+        [PACKETS_STORE, PAYMENTS_STORE],
+        'readwrite',
+        async (transaction) => {
+          const packets = transaction.objectStore(PACKETS_STORE);
+          await duplicateCheck(packets, packet);
+          try {
+            packets.add(packet);
+            transaction.objectStore(PAYMENTS_STORE).put(lifecycle);
+          } catch (error) {
+            if (error instanceof DOMException && error.name === 'ConstraintError') {
+              throw new DuplicateQueueEntryError('PACKET_INSTRUCTION_OR_CIPHERTEXT');
+            }
+            throw error;
+          }
+        },
+      ),
+    );
   }
 
   async getPacket(packetId: string): Promise<OfflineQueuedPacket | undefined> {
-    const database = await openDatabase();
-    const transaction = database.transaction(PACKETS_STORE, 'readonly');
-    const result = await new Promise<OfflineQueuedPacket | undefined>((resolve, reject) => {
-      const request = transaction.objectStore(PACKETS_STORE).get(packetId);
-      request.onsuccess = () => resolve(request.result as OfflineQueuedPacket | undefined);
-      request.onerror = () => reject(request.error);
-    });
-    await transactionDone(transaction);
-    database.close();
-    return result;
+    return withDatabase((database) =>
+      withTransaction(database, [PACKETS_STORE], 'readonly', async (transaction) =>
+        requestResult(transaction.objectStore(PACKETS_STORE).get(packetId)),
+      ),
+    );
   }
 
   async listPackets(): Promise<OfflineQueuedPacket[]> {
-    const database = await openDatabase();
-    const transaction = database.transaction(PACKETS_STORE, 'readonly');
-    const result = await new Promise<OfflineQueuedPacket[]>((resolve, reject) => {
-      const request = transaction.objectStore(PACKETS_STORE).getAll();
-      request.onsuccess = () => resolve(request.result as OfflineQueuedPacket[]);
-      request.onerror = () => reject(request.error);
-    });
-    await transactionDone(transaction);
-    database.close();
-    return result.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    const packets = await withDatabase((database) =>
+      withTransaction(database, [PACKETS_STORE], 'readonly', async (transaction) =>
+        requestResult<OfflineQueuedPacket[]>(transaction.objectStore(PACKETS_STORE).getAll()),
+      ),
+    );
+    return packets.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   async updatePacket(packetId: string, status: LocalPacketStatus): Promise<void> {
-    const database = await openDatabase();
-    const transaction = database.transaction([PACKETS_STORE, PAYMENTS_STORE], 'readwrite');
-    const done = transactionDone(transaction);
-    const store = transaction.objectStore(PACKETS_STORE);
-    const packet = await new Promise<OfflineQueuedPacket | undefined>((resolve, reject) => {
-      const request = store.get(packetId);
-      request.onsuccess = () => resolve(request.result as OfflineQueuedPacket | undefined);
-      request.onerror = () => reject(request.error);
-    });
-    if (!packet) {
-      transaction.abort();
-      database.close();
-      throw new Error('PACKET_NOT_FOUND');
-    }
-    assertLocalPacketTransition(packet.status, status);
-    packet.status = status;
-    packet.updatedAt = new Date().toISOString();
-    store.put(packet);
-    const lifecycleStore = transaction.objectStore(PAYMENTS_STORE);
-    const lifecycle = await new Promise<LocalPaymentLifecycle | undefined>((resolve, reject) => {
-      const request = lifecycleStore.get(packet.instructionId);
-      request.onsuccess = () => resolve(request.result as LocalPaymentLifecycle | undefined);
-      request.onerror = () => reject(request.error);
-    });
-    if (lifecycle) {
-      lifecycle.packetStatus = status;
-      lifecycle.updatedAt = packet.updatedAt;
-      lifecycleStore.put(lifecycle);
-    }
-    await done;
-    database.close();
+    await withDatabase((database) =>
+      withTransaction(
+        database,
+        [PACKETS_STORE, PAYMENTS_STORE],
+        'readwrite',
+        async (transaction) => {
+          const packets = transaction.objectStore(PACKETS_STORE);
+          const packet = await requestResult<OfflineQueuedPacket | undefined>(
+            packets.get(packetId),
+          );
+          if (!packet) throw new Error('PACKET_NOT_FOUND');
+          if (packet.status === status && status === 'TTL_EXPIRED') return;
+          assertLocalPacketTransition(packet.status, status);
+          packet.status = status;
+          packet.updatedAt = new Date().toISOString();
+          packets.put(packet);
+          const lifecycleStore = transaction.objectStore(PAYMENTS_STORE);
+          const lifecycle = await requestResult<LocalPaymentLifecycle | undefined>(
+            lifecycleStore.get(packet.instructionId),
+          );
+          if (lifecycle) {
+            if (
+              (status === 'TTL_EXPIRED' || status === 'DISCARDED') &&
+              lifecycle.status !== 'DISCARDED'
+            ) {
+              assertLocalPaymentTransition(lifecycle.status, 'DISCARDED');
+              lifecycle.status = 'DISCARDED';
+            }
+            lifecycle.packetStatus = status;
+            lifecycle.updatedAt = packet.updatedAt;
+            lifecycleStore.put(lifecycle);
+          }
+        },
+      ),
+    );
   }
 
   async deletePacket(packetId: string): Promise<void> {
-    const database = await openDatabase();
-    const transaction = database.transaction([PACKETS_STORE, PAYMENTS_STORE], 'readwrite');
-    const packets = transaction.objectStore(PACKETS_STORE);
-    const packet = await new Promise<OfflineQueuedPacket | undefined>((resolve, reject) => {
-      const request = packets.get(packetId);
-      request.onsuccess = () => resolve(request.result as OfflineQueuedPacket | undefined);
-      request.onerror = () => reject(request.error);
-    });
-    packets.delete(packetId);
-    if (packet) transaction.objectStore(PAYMENTS_STORE).delete(packet.instructionId);
-    await transactionDone(transaction);
-    database.close();
+    await withDatabase((database) =>
+      withTransaction(
+        database,
+        [PACKETS_STORE, PAYMENTS_STORE],
+        'readwrite',
+        async (transaction) => {
+          const packets = transaction.objectStore(PACKETS_STORE);
+          const packet = await requestResult<OfflineQueuedPacket | undefined>(
+            packets.get(packetId),
+          );
+          packets.delete(packetId);
+          if (packet) transaction.objectStore(PAYMENTS_STORE).delete(packet.instructionId);
+        },
+      ),
+    );
   }
 
   async expirePacket(packetId: string): Promise<void> {
@@ -176,54 +324,86 @@ export class OfflinePaymentQueue {
   }
 
   async expireStalePackets(now = Date.now()): Promise<number> {
-    const packets = await this.listPackets();
-    let expired = 0;
-    for (const packet of packets) {
-      if (
-        packet.status !== 'TTL_EXPIRED' &&
-        packet.status !== 'UPLOAD_ACKNOWLEDGED' &&
-        (new Date(packet.expiresAt).getTime() <= now || packet.ttlRemaining <= 0)
-      ) {
-        await this.expirePacket(packet.packetId);
-        expired += 1;
-      }
-    }
-    return expired;
+    return withDatabase((database) =>
+      withTransaction(
+        database,
+        [PACKETS_STORE, PAYMENTS_STORE],
+        'readwrite',
+        async (transaction) => {
+          const packets = transaction.objectStore(PACKETS_STORE);
+          const candidates = new Map<string, OfflineQueuedPacket>();
+          const byExpiry = collectCursorValues(
+            packets
+              .index('expiresAt')
+              .openCursor(IDBKeyRange.upperBound(new Date(now).toISOString())),
+            candidates,
+          );
+          const byTtl = collectCursorValues(
+            packets.index('ttlRemaining').openCursor(IDBKeyRange.upperBound(0)),
+            candidates,
+          );
+          await Promise.all([byExpiry, byTtl]);
+          let expired = 0;
+          for (const packet of candidates.values()) {
+            if (packet.status === 'TTL_EXPIRED' || packet.status === 'UPLOAD_ACKNOWLEDGED')
+              continue;
+            if (packet.status === 'DISCARDED') continue;
+            assertLocalPacketTransition(packet.status, 'TTL_EXPIRED');
+            packet.status = 'TTL_EXPIRED';
+            packet.updatedAt = new Date(now).toISOString();
+            packets.put(packet);
+            const lifecycleStore = transaction.objectStore(PAYMENTS_STORE);
+            const lifecycle = await requestResult<LocalPaymentLifecycle | undefined>(
+              lifecycleStore.get(packet.instructionId),
+            );
+            if (lifecycle) {
+              if (lifecycle.status !== 'DISCARDED') {
+                assertLocalPaymentTransition(lifecycle.status, 'DISCARDED');
+                lifecycle.status = 'DISCARDED';
+              }
+              lifecycle.packetStatus = 'TTL_EXPIRED';
+              lifecycle.updatedAt = packet.updatedAt;
+              lifecycleStore.put(lifecycle);
+            }
+            expired += 1;
+          }
+          return expired;
+        },
+      ),
+    );
   }
 
   async saveConfig(config: OfflinePaymentConfig): Promise<void> {
-    const database = await openDatabase();
-    const transaction = database.transaction(CONFIG_STORE, 'readwrite');
-    transaction.objectStore(CONFIG_STORE).put({ key: 'current', ...config });
-    await transactionDone(transaction);
-    database.close();
+    await withDatabase((database) =>
+      withTransaction(database, [CONFIG_STORE], 'readwrite', async (transaction) => {
+        transaction.objectStore(CONFIG_STORE).put({ key: 'current', ...config });
+      }),
+    );
   }
 
   async saveLifecycle(lifecycle: LocalPaymentLifecycle): Promise<void> {
-    const database = await openDatabase();
-    const transaction = database.transaction(PAYMENTS_STORE, 'readwrite');
-    transaction.objectStore(PAYMENTS_STORE).put(lifecycle);
-    await transactionDone(transaction);
-    database.close();
+    await withDatabase((database) =>
+      withTransaction(database, [PAYMENTS_STORE], 'readwrite', async (transaction) => {
+        transaction.objectStore(PAYMENTS_STORE).put(lifecycle);
+      }),
+    );
   }
 
   async loadConfig(): Promise<OfflinePaymentConfig | undefined> {
-    const database = await openDatabase();
-    const transaction = database.transaction(CONFIG_STORE, 'readonly');
-    const result = await new Promise<(OfflinePaymentConfig & { key: string }) | undefined>(
-      (resolve, reject) => {
-        const request = transaction.objectStore(CONFIG_STORE).get('current');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      },
+    const result = await withDatabase((database) =>
+      withTransaction(database, [CONFIG_STORE], 'readonly', async (transaction) =>
+        requestResult<(OfflinePaymentConfig & { key: string }) | undefined>(
+          transaction.objectStore(CONFIG_STORE).get('current'),
+        ),
+      ),
     );
-    await transactionDone(transaction);
-    database.close();
     if (!result) return undefined;
     return {
       senderAccountId: result.senderAccountId,
       deviceId: result.deviceId,
       signingKeyId: result.signingKeyId,
+      ownerUserId: result.ownerUserId,
+      registration: result.registration,
       currency: result.currency,
       rsaKeyId: result.rsaKeyId,
       rsaPublicKeyPem: result.rsaPublicKeyPem,
@@ -231,15 +411,11 @@ export class OfflinePaymentQueue {
   }
 
   async listLifecycle(): Promise<LocalPaymentLifecycle[]> {
-    const database = await openDatabase();
-    const transaction = database.transaction(PAYMENTS_STORE, 'readonly');
-    const result = await new Promise<LocalPaymentLifecycle[]>((resolve, reject) => {
-      const request = transaction.objectStore(PAYMENTS_STORE).getAll();
-      request.onsuccess = () => resolve(request.result as LocalPaymentLifecycle[]);
-      request.onerror = () => reject(request.error);
-    });
-    await transactionDone(transaction);
-    database.close();
-    return result.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    const lifecycles = await withDatabase((database) =>
+      withTransaction(database, [PAYMENTS_STORE], 'readonly', async (transaction) =>
+        requestResult<LocalPaymentLifecycle[]>(transaction.objectStore(PAYMENTS_STORE).getAll()),
+      ),
+    );
+    return lifecycles.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 }

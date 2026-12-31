@@ -30,6 +30,20 @@ export type EncryptedEnvelope = {
   canonicalizationVersion: 1;
 };
 
+export function canonicalizeEncryptedEnvelope(envelope: EncryptedEnvelope): string {
+  return JSON.stringify({
+    envelopeVersion: envelope.envelopeVersion,
+    asymAlgorithm: envelope.asymAlgorithm,
+    symAlgorithm: envelope.symAlgorithm,
+    rsaKeyId: envelope.rsaKeyId,
+    encryptedAesKeyBase64: envelope.encryptedAesKeyBase64,
+    ivBase64: envelope.ivBase64,
+    ciphertextBase64: envelope.ciphertextBase64,
+    authTagBase64: envelope.authTagBase64,
+    canonicalizationVersion: envelope.canonicalizationVersion,
+  });
+}
+
 export type EnvelopeFingerprint = {
   algorithm: 'SHA-256';
   value: string;

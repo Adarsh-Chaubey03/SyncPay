@@ -1,5 +1,6 @@
 import { createHash, randomBytes, sign, verify } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
+import { isAccountId, MAX_INSTRUCTION_TTL_SECONDS } from '@syncpay/shared';
 import type { CanonicalPaymentInstruction, SignedPaymentInstruction } from '@syncpay/shared';
 
 export const CANONICALIZATION_VERSION = 1 as const;
@@ -28,8 +29,8 @@ export function validateCanonicalInstruction(
   }
   if (
     !value.instructionId ||
-    !value.senderAccountId ||
-    !value.recipientAccountId ||
+    !isAccountId(value.senderAccountId) ||
+    !isAccountId(value.recipientAccountId) ||
     value.senderAccountId === value.recipientAccountId ||
     !Number.isSafeInteger(value.amountMinor) ||
     value.amountMinor <= 0 ||
@@ -102,5 +103,11 @@ export function decodeSignedInstructionPayload(payload: Buffer): SignedPaymentIn
   }
   if (Number.isNaN(new Date(value.signedAt).getTime()))
     throw new Error('INVALID_SIGNING_TIMESTAMP');
+  const signedAt = new Date(value.signedAt).getTime();
+  const expiresAt = new Date(value.expiresAt).getTime();
+  const ttlSeconds = (expiresAt - signedAt) / 1000;
+  if (ttlSeconds <= 0 || ttlSeconds > MAX_INSTRUCTION_TTL_SECONDS) {
+    throw new Error('INVALID_INSTRUCTION_TTL');
+  }
   return value;
 }

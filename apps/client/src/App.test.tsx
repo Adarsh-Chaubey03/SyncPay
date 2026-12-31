@@ -12,5 +12,7 @@ describe('App', () => {
     expect(screen.getByRole('heading', { name: 'SyncPay' })).toBeInTheDocument();
     expect(screen.getByText(/creates payment instructions/i)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Offline packet queue' })).toBeInTheDocument();
+    expect(screen.getByText('Recipient Account ID')).toBeInTheDocument();
+    expect(screen.getByText(/this device is not transmission-ready/i)).toBeInTheDocument();
   });
 });

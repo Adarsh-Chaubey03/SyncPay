@@ -6,7 +6,6 @@ import { DeviceModel } from '../models/device.model.js';
 import { UserModel } from '../models/user.model.js';
 import type { RsaKeyManager } from '../crypto/rsa-key-manager.js';
 import type { ServerEnvironment } from '../config/env.js';
-import { computeEnvelopeFingerprint } from '../crypto/hybrid-envelope.js';
 import { PaymentInstructionProcessor } from '../crypto/payment-instruction-processor.js';
 
 const registerDeviceSchema = z.object({
@@ -35,6 +34,7 @@ const submitSchema = z.object({
     algorithm: z.literal('SHA-256'),
     value: z.string().regex(/^[a-fA-F0-9]{64}$/),
   }),
+  ciphertextHash: z.string().regex(/^[a-fA-F0-9]{64}$/),
 });
 
 export function createCryptoRouter(rsaKeys: RsaKeyManager, env: ServerEnvironment) {
@@ -56,11 +56,6 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager, env: ServerEnvironmen
     }
     try {
       const parsed = registerDeviceSchema.parse(request.body);
-      const user = await UserModel.findOne({ userId: parsed.ownerUserId }).exec();
-      if (!user) {
-        response.status(404).json({ error: 'User not found' });
-        return;
-      }
       let publicKey;
       try {
         publicKey = createPublicKey(parsed.publicKeyPem);
@@ -70,6 +65,11 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager, env: ServerEnvironmen
       }
       if (publicKey.asymmetricKeyType !== 'ed25519') {
         response.status(400).json({ error: 'Invalid Ed25519 public key' });
+        return;
+      }
+      const user = await UserModel.findOne({ userId: parsed.ownerUserId }).exec();
+      if (!user) {
+        response.status(404).json({ error: 'User not found' });
         return;
       }
       const fingerprint = createHash('sha256').update(parsed.publicKeyPem, 'utf8').digest('hex');
@@ -115,15 +115,7 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager, env: ServerEnvironmen
       const parsed = submitSchema.parse(request.body);
       const envelope = parsed.envelope as EncryptedEnvelope;
       const suppliedFingerprint = parsed.fingerprint as EnvelopeFingerprint;
-      const calculated = computeEnvelopeFingerprint(envelope);
-      if (
-        suppliedFingerprint.value.toLowerCase() !== calculated.value ||
-        envelope.rsaKeyId !== rsaKeys.keyId
-      ) {
-        response.status(422).json({ error: 'Invalid encrypted envelope fingerprint or RSA key' });
-        return;
-      }
-      const result = await processor.process(envelope, suppliedFingerprint);
+      const result = await processor.process(envelope, suppliedFingerprint, parsed.ciphertextHash);
       response.status(202).json({
         instructionId: result.instruction.instructionId,
         status: 'ENCRYPTED',
@@ -143,6 +135,7 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager, env: ServerEnvironmen
           'UNSUPPORTED_SYMMETRIC_ALGORITHM',
           'UNSUPPORTED_CANONICALIZATION_VERSION',
           'INVALID_FINGERPRINT',
+          'INVALID_CIPHERTEXT_HASH',
           'INVALID_RSA_KEY_ID',
           'INVALID_IV_LENGTH',
           'INVALID_AUTH_TAG_LENGTH',
@@ -164,6 +157,7 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager, env: ServerEnvironmen
           'INVALID_CANONICAL_FIELD',
           'INVALID_CANONICAL_EXPIRY',
           'INVALID_SIGNING_TIMESTAMP',
+          'INVALID_INSTRUCTION_TTL',
           'DUPLICATE_NONCE_OR_INSTRUCTION',
           'AUTHENTICATION_FAILED',
           'PAYLOAD_TOO_LARGE',

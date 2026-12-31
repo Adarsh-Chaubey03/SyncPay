@@ -1,5 +1,8 @@
 import type { CurrencyCode, IsoDateTime, ResourceId } from './common.js';
 
+export const DEFAULT_INSTRUCTION_TTL_SECONDS = 15 * 60;
+export const MAX_INSTRUCTION_TTL_SECONDS = 15 * 60;
+
 export type PaymentInstructionStatus = 'CREATED' | 'SIGNED' | 'ENCRYPTED' | 'QUEUED' | 'DISCARDED';
 
 export type InstructionSigningMetadata = {

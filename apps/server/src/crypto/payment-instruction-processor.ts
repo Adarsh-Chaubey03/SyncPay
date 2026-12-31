@@ -1,4 +1,4 @@
-import { createPublicKey, createHash } from 'node:crypto';
+import { createPublicKey } from 'node:crypto';
 import mongoose from 'mongoose';
 import type {
   EncryptedEnvelope,
@@ -15,6 +15,7 @@ import {
 } from './canonical-payment-instruction.js';
 import {
   computeEnvelopeFingerprint,
+  computeCiphertextHash,
   decryptEnvelope,
   validateEnvelope,
 } from './hybrid-envelope.js';
@@ -31,14 +32,22 @@ export class PaymentInstructionProcessor {
   async process(
     envelope: EncryptedEnvelope,
     fingerprint: EnvelopeFingerprint,
+    expectedCiphertextHash: string,
   ): Promise<VerifiedPaymentInstruction> {
     validateEnvelope(envelope);
     if (fingerprint.algorithm !== 'SHA-256') throw new Error('UNSUPPORTED_FINGERPRINT_ALGORITHM');
     if (!/^[a-fA-F0-9]{64}$/.test(fingerprint.value)) throw new Error('INVALID_FINGERPRINT');
+    if (!/^[a-fA-F0-9]{64}$/.test(expectedCiphertextHash)) {
+      throw new Error('INVALID_CIPHERTEXT_HASH');
+    }
     if (envelope.rsaKeyId !== this.rsaKeys.keyId) throw new Error('UNKNOWN_RSA_KEY');
     const calculatedFingerprint = computeEnvelopeFingerprint(envelope);
     if (calculatedFingerprint.value.toLowerCase() !== fingerprint.value.toLowerCase()) {
       throw new Error('INVALID_FINGERPRINT');
+    }
+    const ciphertextHash = computeCiphertextHash(envelope);
+    if (ciphertextHash !== expectedCiphertextHash.toLowerCase()) {
+      throw new Error('INVALID_CIPHERTEXT_HASH');
     }
 
     const decrypted = decryptEnvelope(envelope, this.rsaKeys.privateKey);
@@ -80,23 +89,6 @@ export class PaymentInstructionProcessor {
     if (!verifyCanonicalInstruction(instruction, signature, edPublicKey)) {
       throw new Error('INVALID_SIGNATURE');
     }
-
-    const ciphertextHash = createHash('sha256')
-      .update(
-        JSON.stringify({
-          envelopeVersion: envelope.envelopeVersion,
-          asymAlgorithm: envelope.asymAlgorithm,
-          symAlgorithm: envelope.symAlgorithm,
-          rsaKeyId: envelope.rsaKeyId,
-          encryptedAesKeyBase64: envelope.encryptedAesKeyBase64,
-          ivBase64: envelope.ivBase64,
-          ciphertextBase64: envelope.ciphertextBase64,
-          authTagBase64: envelope.authTagBase64,
-          canonicalizationVersion: envelope.canonicalizationVersion,
-        }),
-        'utf8',
-      )
-      .digest('hex');
 
     const session = await mongoose.startSession();
     try {

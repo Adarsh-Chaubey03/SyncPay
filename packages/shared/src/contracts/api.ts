@@ -1,4 +1,5 @@
 import type { IsoDateTime, ValidationIssue } from './common.js';
+import type { EncryptedEnvelope, EnvelopeFingerprint } from './crypto.js';
 
 export type ApiMetadata = {
   requestId: string;
@@ -42,4 +43,10 @@ export type Session = {
   accessToken: string;
   tokenType: 'Bearer';
   expiresAt: IsoDateTime;
+};
+
+export type ProcessPaymentRequest = {
+  envelope: EncryptedEnvelope;
+  fingerprint: EnvelopeFingerprint;
+  ciphertextHash: string;
 };

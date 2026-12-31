@@ -11,6 +11,7 @@ import {
   generateEd25519Identity,
   savePrivateKey,
   exportEd25519PublicPem,
+  loadPublicKey,
 } from '../crypto/device-crypto.js';
 import {
   computeCiphertextHash,
@@ -28,6 +29,13 @@ export type CreatePaymentResult = {
   packet: OfflineQueuedPacket;
 };
 
+export type DeviceRegistrationState = NonNullable<OfflinePaymentConfig['registration']>;
+
+export type DeviceRegistrationResponse = {
+  deviceId: string;
+  status: 'ACTIVE';
+};
+
 export class OfflinePaymentCreationService {
   constructor(private readonly queue = new OfflinePaymentQueue()) {}
 
@@ -41,38 +49,82 @@ export class OfflinePaymentCreationService {
       await savePrivateKey(config.deviceId, pair.privateJwk);
       privateKey = pair.privateKey;
     }
-    const pair = await loadPrivateKey(config.deviceId);
-    if (!pair) throw new Error('LOCAL_SIGNING_IDENTITY_UNAVAILABLE');
-    const publicKey = await crypto.subtle.importKey(
-      'jwk',
-      await this.exportPublicJwk(config.deviceId),
-      { name: 'Ed25519' },
-      true,
-      ['verify'],
-    );
+    const publicKey = await loadPublicKey(config.deviceId);
     const publicKeyPem = await exportEd25519PublicPem(publicKey);
     return { privateKey, publicKeyPem };
   }
 
-  private async exportPublicJwk(deviceId: string): Promise<JsonWebKey> {
-    const jwkStore = await new Promise<JsonWebKey | undefined>((resolve, reject) => {
-      const request = indexedDB.open('syncpay-dev-device-keys', 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('devices');
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const transaction = request.result.transaction('devices', 'readonly');
-        const getRequest = transaction.objectStore('devices').get(deviceId);
-        getRequest.onsuccess = () => resolve(getRequest.result as JsonWebKey | undefined);
-        getRequest.onerror = () => reject(getRequest.error);
-      };
+  async registerDevice(
+    config: OfflinePaymentConfig,
+    ownerUserId: string,
+    apiBaseUrl: string,
+    fetcher: typeof fetch = fetch,
+  ): Promise<OfflinePaymentConfig> {
+    const normalizedOwnerUserId = ownerUserId.trim();
+    const baseUrl = apiBaseUrl.replace(/\/$/, '');
+    if (!normalizedOwnerUserId) throw new Error('DEVICE_OWNER_USER_ID_REQUIRED');
+    if (!baseUrl) throw new Error('VITE_API_BASE_URL is required for device registration.');
+    if (!config.deviceId) throw new Error('LOCAL_DEVICE_ID_REQUIRED');
+    const signingKeyId = config.signingKeyId || `key-${config.deviceId}`;
+    const identity = await this.ensureLocalIdentity({ ...config, signingKeyId });
+    const fingerprint = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(identity.publicKeyPem),
+    );
+    const publicKeyFingerprint = Array.from(new Uint8Array(fingerprint), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+    const response = await fetcher(`${baseUrl}/api/devices/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: config.deviceId,
+        ownerUserId: normalizedOwnerUserId,
+        bridgeEnabled: false,
+        publicKeyPem: identity.publicKeyPem,
+        keyId: signingKeyId,
+      }),
     });
-    if (!jwkStore) throw new Error('LOCAL_SIGNING_IDENTITY_UNAVAILABLE');
-    const publicJwk = {
-      kty: jwkStore.kty,
-      crv: jwkStore.crv,
-      x: jwkStore.x,
+    if (!response.ok) {
+      throw new Error(`DEVICE_REGISTRATION_FAILED:${response.status}`);
+    }
+    const registered = (await response.json()) as DeviceRegistrationResponse;
+    if (registered.deviceId !== config.deviceId || registered.status !== 'ACTIVE') {
+      throw new Error('INVALID_DEVICE_REGISTRATION_RESPONSE');
+    }
+    const updatedConfig: OfflinePaymentConfig = {
+      ...config,
+      ownerUserId: normalizedOwnerUserId,
+      signingKeyId,
+      registration: {
+        deviceId: registered.deviceId,
+        ownerUserId: normalizedOwnerUserId,
+        signingKeyId,
+        publicKeyFingerprint,
+        registeredAt: new Date().toISOString(),
+      },
     };
-    return publicJwk;
+    await this.queue.saveConfig(updatedConfig);
+    return updatedConfig;
+  }
+
+  async hasCurrentDeviceRegistration(config: OfflinePaymentConfig): Promise<boolean> {
+    const registration = config.registration;
+    if (
+      !registration ||
+      registration.deviceId !== config.deviceId ||
+      registration.ownerUserId !== config.ownerUserId ||
+      registration.signingKeyId !== config.signingKeyId
+    ) {
+      return false;
+    }
+    if (!(await loadPrivateKey(config.deviceId))) return false;
+    const publicKeyPem = await exportEd25519PublicPem(await loadPublicKey(config.deviceId));
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(publicKeyPem));
+    const fingerprint = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+    return fingerprint === registration.publicKeyFingerprint;
   }
 
   async create(input: PaymentInput, config: OfflinePaymentConfig): Promise<CreatePaymentResult> {
@@ -82,12 +134,15 @@ export class OfflinePaymentCreationService {
     if (!config.deviceId || !config.signingKeyId || !config.senderAccountId) {
       throw new Error('LOCAL_ACCOUNT_CONFIG_REQUIRED');
     }
-    const canonical = createCanonicalInstruction({
-      ...input,
-      senderAccountId: config.senderAccountId,
-      currency: config.currency,
-      ttlSeconds: input.ttlSeconds,
-    });
+    const ttlSeconds = input.ttlSeconds;
+    const canonical = createCanonicalInstruction(
+      {
+        ...input,
+        senderAccountId: config.senderAccountId,
+        currency: config.currency,
+      },
+      ttlSeconds,
+    );
     const now = new Date().toISOString();
     let lifecycle: LocalPaymentLifecycle = {
       instructionId: canonical.instructionId,
@@ -108,20 +163,14 @@ export class OfflinePaymentCreationService {
       lifecycle = { ...lifecycle, status: 'SIGNED', updatedAt: new Date().toISOString() };
       assertLocalPaymentTransition('CREATED', 'SIGNED');
       await this.queue.saveLifecycle(lifecycle);
-    } catch {
+    } catch (error) {
       lifecycle = { ...lifecycle, status: 'DISCARDED', updatedAt: new Date().toISOString() };
       await this.queue.saveLifecycle(lifecycle);
-      throw new Error('LOCAL_SIGNING_FAILED');
+      throw error;
     }
 
     validateSignedInstruction(signed);
-    const publicKey = await crypto.subtle.importKey(
-      'jwk',
-      await this.exportPublicJwk(config.deviceId),
-      { name: 'Ed25519' },
-      true,
-      ['verify'],
-    );
+    const publicKey = await loadPublicKey(config.deviceId);
     if (!(await verifyInstruction(signed, publicKey))) {
       lifecycle = { ...lifecycle, status: 'DISCARDED', updatedAt: new Date().toISOString() };
       await this.queue.saveLifecycle(lifecycle);
@@ -134,17 +183,13 @@ export class OfflinePaymentCreationService {
       lifecycle = { ...lifecycle, status: 'ENCRYPTED', updatedAt: new Date().toISOString() };
       assertLocalPaymentTransition('SIGNED', 'ENCRYPTED');
       await this.queue.saveLifecycle(lifecycle);
-    } catch {
+    } catch (error) {
       lifecycle = { ...lifecycle, status: 'DISCARDED', updatedAt: new Date().toISOString() };
       await this.queue.saveLifecycle(lifecycle);
-      throw new Error('LOCAL_ENCRYPTION_FAILED');
+      throw error;
     }
 
     const fingerprint = await computeEnvelopeFingerprint(envelope);
-    const calculatedAgain = await computeEnvelopeFingerprint(envelope);
-    if (fingerprint.value !== calculatedAgain.value) {
-      throw new Error('LOCAL_FINGERPRINT_VERIFICATION_FAILED');
-    }
     const ciphertextHash = await computeCiphertextHash(envelope);
     if (!/^[a-f0-9]{64}$/.test(ciphertextHash)) {
       throw new Error('LOCAL_CIPHERTEXT_HASH_FAILED');
@@ -155,6 +200,7 @@ export class OfflinePaymentCreationService {
       packetId: `packet-${canonical.instructionId}`,
       instructionId: canonical.instructionId,
       ciphertextHash,
+      ciphertextHashVersion: 2,
       encryptedEnvelope: envelope,
       envelopeFingerprint: fingerprint,
       hopCount: 0,
