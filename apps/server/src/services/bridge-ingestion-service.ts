@@ -19,6 +19,7 @@ import { DeviceModel } from '../models/device.model.js';
 type BridgeIngestionDependencies = {
   rsaKeys: RsaKeyManager;
   redis: RedisCoordinator;
+  processor?: Pick<PaymentInstructionProcessor, 'process'>;
 };
 
 const PERMANENT_CODES = new Set([
@@ -59,7 +60,8 @@ export class BridgeIngestionService {
   private readonly processor: PaymentInstructionProcessor;
 
   constructor(private readonly dependencies: BridgeIngestionDependencies) {
-    this.processor = new PaymentInstructionProcessor(dependencies.rsaKeys);
+    this.processor = dependencies.processor as PaymentInstructionProcessor
+      ?? new PaymentInstructionProcessor(dependencies.rsaKeys);
   }
 
   async submit(
@@ -194,7 +196,8 @@ export class BridgeIngestionService {
       return {
         packetId: packet.packetId,
         instructionId: packet.instructionId,
-        status: 'DUPLICATE',
+        status: existingTransaction.status === 'REJECTED' ? 'REJECTED' : 'DUPLICATE',
+        failureCode: existingTransaction.failureCode ?? undefined,
         transactionId: existingTransaction.transactionId,
       };
     }
@@ -216,17 +219,19 @@ export class BridgeIngestionService {
       return {
         packetId: packet.packetId,
         instructionId: packet.instructionId,
-        status: 'DUPLICATE',
+        status: transaction?.status === 'REJECTED' || idempotencyDoc.lastErrorCode
+          ? 'REJECTED'
+          : 'DUPLICATE',
+        failureCode: transaction?.failureCode ?? idempotencyDoc.lastErrorCode ?? undefined,
         transactionId: transaction?.transactionId,
       };
     }
 
     const redisOwner = randomUUID();
     const lockKey = `syncpay:instruction:${packet.instructionId}`;
-    const acquired = await this.dependencies.redis.acquire(lockKey, redisOwner);
-    if (!acquired) {
-      // MongoDB remains authoritative; Redis absence or contention is not a processing failure.
-    }
+    const lockResult = await this.dependencies.redis.acquire(lockKey, redisOwner);
+    // Redis contention and unavailability both fall back to MongoDB's unique indexes and
+    // transaction isolation. The lock is an optimization, never a correctness boundary.
 
     try {
       let verified;
@@ -239,7 +244,6 @@ export class BridgeIngestionService {
       } catch (error) {
         if (error instanceof Error && PERMANENT_CODES.has(error.message)) {
           await this.createRejectedOrRecordedOutcome(
-            uploadObjectId,
             packet,
             packet.ciphertextHash,
             error.message,
@@ -261,7 +265,9 @@ export class BridgeIngestionService {
 
       return await this.settleInstruction(packet, uploadObjectId, instruction);
     } finally {
-      await this.dependencies.redis.release(lockKey, redisOwner);
+      if (lockResult === 'ACQUIRED') {
+        await this.dependencies.redis.release(lockKey, redisOwner);
+      }
     }
   }
 
@@ -424,7 +430,6 @@ export class BridgeIngestionService {
   }
 
   private async createRejectedOrRecordedOutcome(
-    uploadObjectId: string,
     packet: BridgePacketUploadItem,
     ciphertextHash: string,
     failureCode: string,

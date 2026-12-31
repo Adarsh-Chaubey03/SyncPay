@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { errorHandler } from './middleware/error-handler.js';
+import { createBridgeAuth } from './middleware/bridge-auth.js';
 import { healthRouter } from './routes/health.js';
 import { loadEnvironment } from './config/env.js';
 import { loadRsaKeyManager } from './crypto/rsa-key-manager.js';
@@ -29,12 +30,13 @@ export function createApp(
   app.use(healthRouter);
   app.use(createCryptoRouter(rsaKeys, env));
   if (env.NODE_ENV !== 'production') {
+    const bridgeAuth = createBridgeAuth(env);
     app.use(createMeshRouter(meshSimulation));
     const redis = new RedisCoordinator(env.REDIS_URL);
     const bridgeService = new BridgeIngestionService({ rsaKeys, redis });
     app.use(createBridgeRouter(env, bridgeService));
 
-    app.get('/api/accounts', async (_request, response, next) => {
+    app.get('/api/accounts', bridgeAuth, async (_request, response, next) => {
       try {
         const accounts = await AccountModel.find().sort({ accountId: 1 }).exec();
         response.status(200).json({
@@ -54,7 +56,7 @@ export function createApp(
         next(error);
       }
     });
-    app.get('/api/accounts/:accountId', async (request, response, next) => {
+    app.get('/api/accounts/:accountId', bridgeAuth, async (request, response, next) => {
       try {
         const account = await AccountModel.findOne({ accountId: request.params.accountId }).exec();
         if (!account) {
@@ -80,7 +82,7 @@ export function createApp(
         next(error);
       }
     });
-    app.get('/api/transactions', async (_request, response, next) => {
+    app.get('/api/transactions', bridgeAuth, async (_request, response, next) => {
       try {
         const transactions = await TransactionModel.find()
           .sort({ createdAt: -1 })

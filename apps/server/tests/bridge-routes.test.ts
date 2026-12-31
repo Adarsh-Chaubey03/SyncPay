@@ -116,6 +116,45 @@ describe('bridge ingestion routes', () => {
     );
   });
 
+  it('registers the primary ingestion endpoint before any compatibility request', async () => {
+    const { app, service } = createTestRouter();
+    const response = await request(app)
+      .post('/api/bridge/ingest')
+      .set('Authorization', 'Bearer syncpay-dev-bridge-token')
+      .set('X-SyncPay-Bridge-Device-Id', 'bridge-1')
+      .send({
+        uploadId: 'upload-primary',
+        packets: [
+          {
+            packetId: 'packet-1',
+            instructionId: 'instruction-1',
+            ciphertextHash: 'a'.repeat(64),
+            encryptedEnvelope: {
+              envelopeVersion: 1,
+              asymAlgorithm: 'RSA-OAEP-256',
+              symAlgorithm: 'AES-256-GCM',
+              rsaKeyId: 'syncpay-rsa-dev-1',
+              encryptedAesKeyBase64: 'a',
+              ivBase64: 'a'.repeat(16),
+              ciphertextBase64: 'a',
+              authTagBase64: 'a'.repeat(16),
+              canonicalizationVersion: 1,
+            },
+            envelopeFingerprint: { algorithm: 'SHA-256', value: 'b'.repeat(64) },
+          },
+        ],
+      })
+      .expect(202);
+
+    expect(response.body.data.uploadId).toBe('upload-1');
+    expect(service.submit).toHaveBeenCalledWith(
+      'bridge-1',
+      '507f1f77bcf86cd799439011',
+      'upload-primary',
+      expect.any(Array),
+    );
+  });
+
   it('requires bridge authentication and validates malformed uploads', async () => {
     const { app } = createTestRouter();
     await request(app).post('/api/bridge/uploads').send({ packets: [] }).expect(401);

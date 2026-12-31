@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.json",
     "lint": "eslint src tests",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "jest --runInBand"
+    "test": "jest --runInBand",
+    "test:integration": "jest --runInBand tests/bridge-ingestion.integration.test.ts"
   },
   "dependencies": {
     "@syncpay/shared": "workspace:*",
