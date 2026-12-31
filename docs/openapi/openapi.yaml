@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: SyncPay API
-  version: 0.5.0
+  version: 0.6.0
   description: |
-    Contract-only HTTP surface for the SyncPay payment simulation. No business
-    endpoints or authentication operations are implemented by this specification.
+    SyncPay payment simulation API. Mesh controls are unauthenticated software
+    simulation operations and are not production device or bridge authentication.
     An upload acknowledgement means transport receipt, not payment settlement.
 servers:
   - url: http://localhost:4000
@@ -17,6 +17,7 @@ tags:
   - name: Payments
   - name: Transactions
   - name: Bridge
+  - name: Mesh
   - name: Health
 paths:
   /api/crypto/rsa-public-key:
@@ -48,6 +49,194 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '409':
           $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /api/mesh/devices:
+    get:
+      tags: [Mesh]
+      operationId: listSimulatedMeshDevices
+      summary: List process-local simulated devices and peer links
+      description: Simulation state is cleared when the server process restarts.
+      security: []
+      responses:
+        '200':
+          description: Simulated devices
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatedDeviceListResponse'
+    post:
+      tags: [Mesh]
+      operationId: registerSimulatedMeshDevice
+      summary: Register a software-simulated device
+      description: Does not authenticate a user or verify a cryptographic device identity.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterSimulatedDeviceRequest'
+      responses:
+        '201':
+          description: Simulated device registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatedDeviceResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/mesh/devices/{deviceId}:
+    parameters:
+      - $ref: '#/components/parameters/DeviceId'
+    patch:
+      tags: [Mesh]
+      operationId: updateSimulatedDeviceAvailability
+      summary: Change simulated device availability
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSimulatedDeviceRequest'
+      responses:
+        '200':
+          description: Updated simulated device
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatedDeviceResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/mesh/devices/{deviceId}/peers/{peerId}:
+    parameters:
+      - $ref: '#/components/parameters/DeviceId'
+      - name: peerId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    put:
+      tags: [Mesh]
+      operationId: connectSimulatedMeshPeers
+      summary: Establish a symmetric simulated peer connection
+      security: []
+      responses:
+        '200':
+          description: Connected peer pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatedPeerConnectionResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    delete:
+      tags: [Mesh]
+      operationId: disconnectSimulatedMeshPeers
+      summary: Remove a symmetric simulated peer connection
+      security: []
+      responses:
+        '204':
+          description: Peer connection removed
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /api/mesh/packets/{packetId}/inject:
+    parameters:
+      - name: packetId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    post:
+      tags: [Mesh]
+      operationId: injectPersistedMeshPacket
+      summary: Inject an existing persisted encrypted packet into the software mesh
+      description: |
+        The packet must already exist in the Phase 5 MeshPacket collection.
+        This endpoint does not accept a plaintext payment, decrypt an envelope,
+        or perform financial processing.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InjectMeshPacketRequest'
+      responses:
+        '202':
+          description: Packet associated with its simulated source device
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatedPacketResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /api/mesh/gossip-rounds:
+    post:
+      tags: [Mesh]
+      operationId: runDeterministicMeshGossipRound
+      summary: Execute one deterministic software gossip round
+      security: []
+      responses:
+        '200':
+          description: Forwarding and expiry outcomes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GossipRoundResponse'
+  /api/mesh/state:
+    get:
+      tags: [Mesh]
+      operationId: getMeshSimulationState
+      summary: Read simulated devices and packet transport state
+      description: Encrypted payloads and private keys are omitted from this state view.
+      security: []
+      responses:
+        '200':
+          description: Mesh simulation snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeshSimulationState'
+  /api/mesh/bridges/{deviceId}/collect:
+    parameters:
+      - $ref: '#/components/parameters/DeviceId'
+    post:
+      tags: [Mesh]
+      operationId: collectMeshPacketsAtBridge
+      summary: Collect encrypted packet references held by a simulated bridge
+      description: Collection does not upload, acknowledge, decrypt, or settle a packet.
+      security: []
+      responses:
+        '200':
+          description: Newly collected encrypted packets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BridgeCollectedPacketListResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/Unprocessable'
   /api/auth/sessions:
@@ -663,6 +852,280 @@ components:
         ciphertextHash:
           type: string
           pattern: '^[a-fA-F0-9]{64}$'
+    RegisterSimulatedDeviceRequest:
+      type: object
+      additionalProperties: false
+      required: [deviceId, role]
+      properties:
+        deviceId:
+          type: string
+          minLength: 1
+          maxLength: 128
+        role:
+          type: string
+          enum: [SENDER, RELAY, BRIDGE]
+    UpdateSimulatedDeviceRequest:
+      type: object
+      additionalProperties: false
+      required: [availability]
+      properties:
+        availability:
+          type: string
+          enum: [AVAILABLE, UNAVAILABLE]
+    InjectMeshPacketRequest:
+      type: object
+      additionalProperties: false
+      required: [sourceDeviceId]
+      properties:
+        sourceDeviceId:
+          type: string
+          minLength: 1
+          maxLength: 128
+    SimulatedDevice:
+      type: object
+      additionalProperties: false
+      required:
+        [deviceId, role, availability, bridgeEnabled, connectedPeerIds, createdAt, lastActivityAt]
+      properties:
+        deviceId:
+          type: string
+        role:
+          type: string
+          enum: [SENDER, RELAY, BRIDGE]
+        availability:
+          type: string
+          enum: [AVAILABLE, UNAVAILABLE]
+        bridgeEnabled:
+          type: boolean
+        connectedPeerIds:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        lastActivityAt:
+          type: string
+          format: date-time
+    SimulatedDeviceResponse:
+      type: object
+      required: [device]
+      properties:
+        device:
+          $ref: '#/components/schemas/SimulatedDevice'
+    SimulatedDeviceListResponse:
+      type: object
+      required: [devices]
+      properties:
+        devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/SimulatedDevice'
+    SimulatedPeerConnectionResponse:
+      type: object
+      required: [connection]
+      properties:
+        connection:
+          type: object
+          required: [device, peer]
+          properties:
+            device:
+              $ref: '#/components/schemas/SimulatedDevice'
+            peer:
+              $ref: '#/components/schemas/SimulatedDevice'
+    MeshForwardingEvent:
+      type: object
+      additionalProperties: false
+      required: [eventId, fromDeviceId, toDeviceId, hopCount, ttlRemaining, occurredAt]
+      properties:
+        eventId:
+          type: string
+        fromDeviceId:
+          type: string
+        toDeviceId:
+          type: string
+        hopCount:
+          type: integer
+          minimum: 1
+        ttlRemaining:
+          type: integer
+          minimum: 0
+        occurredAt:
+          type: string
+          format: date-time
+    SimulatedMeshPacket:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          packetId,
+          instructionId,
+          ciphertextHash,
+          status,
+          hopCount,
+          ttlRemaining,
+          sourceDeviceId,
+          holderDeviceIds,
+          forwardingHistory,
+          collectedByBridgeIds,
+          expiresAt,
+          updatedAt,
+        ]
+      properties:
+        packetId:
+          type: string
+        instructionId:
+          type: string
+        ciphertextHash:
+          type: string
+          pattern: '^[a-fA-F0-9]{64}$'
+        status:
+          type: string
+          enum:
+            [
+              INJECTED,
+              FORWARDING,
+              RELAYED,
+              HELD_BY_BRIDGE,
+              UPLOAD_PENDING,
+              UPLOAD_ACKNOWLEDGED,
+              UPLOAD_FAILED,
+              TTL_EXPIRED,
+            ]
+        hopCount:
+          type: integer
+          minimum: 0
+        ttlRemaining:
+          type: integer
+          minimum: 0
+        sourceDeviceId:
+          type: string
+        holderDeviceIds:
+          type: array
+          items:
+            type: string
+        forwardingHistory:
+          type: array
+          items:
+            $ref: '#/components/schemas/MeshForwardingEvent'
+        collectedByBridgeIds:
+          type: array
+          items:
+            type: string
+        expiresAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    SimulatedPacketResponse:
+      type: object
+      required: [packet]
+      properties:
+        packet:
+          $ref: '#/components/schemas/SimulatedMeshPacket'
+    MeshForwardingOutcome:
+      type: object
+      required: [packetId, fromDeviceId, toDeviceId, delivered]
+      properties:
+        packetId:
+          type: string
+        fromDeviceId:
+          type: string
+        toDeviceId:
+          type: string
+        delivered:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/MeshPacketStatus'
+        ttlRemaining:
+          type: integer
+          minimum: 0
+        reason:
+          type: string
+          enum: [DUPLICATE, UNAVAILABLE_DEVICE, DISCONNECTED, EXPIRED, TTL_EXHAUSTED]
+    GossipRoundResponse:
+      type: object
+      required: [forwarded, expired, outcomes]
+      properties:
+        forwarded:
+          type: integer
+          minimum: 0
+        expired:
+          type: integer
+          minimum: 0
+        outcomes:
+          type: array
+          items:
+            $ref: '#/components/schemas/MeshForwardingOutcome'
+    MeshPacketStatus:
+      type: string
+      enum:
+        [
+          INJECTED,
+          FORWARDING,
+          RELAYED,
+          HELD_BY_BRIDGE,
+          UPLOAD_PENDING,
+          UPLOAD_ACKNOWLEDGED,
+          UPLOAD_FAILED,
+          TTL_EXPIRED,
+        ]
+    MeshSimulationState:
+      type: object
+      required: [devices, packets]
+      properties:
+        devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/SimulatedDevice'
+        packets:
+          type: array
+          items:
+            $ref: '#/components/schemas/SimulatedMeshPacket'
+    BridgeCollectedPacket:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          packetId,
+          instructionId,
+          ciphertextHash,
+          envelopeFingerprint,
+          encryptedEnvelope,
+          hopCount,
+          ttlRemaining,
+          expiresAt,
+        ]
+      properties:
+        packetId:
+          type: string
+        instructionId:
+          type: string
+        ciphertextHash:
+          type: string
+          pattern: '^[a-fA-F0-9]{64}$'
+        envelopeFingerprint:
+          $ref: '#/components/schemas/EnvelopeFingerprint'
+        encryptedEnvelope:
+          $ref: '#/components/schemas/EncryptedEnvelope'
+        hopCount:
+          type: integer
+          minimum: 0
+        ttlRemaining:
+          type: integer
+          minimum: 0
+        expiresAt:
+          type: string
+          format: date-time
+    BridgeCollectedPacketListResponse:
+      type: object
+      required: [packets]
+      properties:
+        packets:
+          type: array
+          items:
+            $ref: '#/components/schemas/BridgeCollectedPacket'
     EncryptedEnvelope:
       type: object
       additionalProperties: false
