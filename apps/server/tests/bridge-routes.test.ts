@@ -146,7 +146,7 @@ describe('bridge ingestion routes', () => {
       })
       .expect(202);
 
-    expect(response.body.data.uploadId).toBe('upload-primary');
+    expect(response.body.data.uploadId).toBe('upload-1');
     expect(service.submit).toHaveBeenCalledWith(
       'bridge-1',
       '507f1f77bcf86cd799439011',
