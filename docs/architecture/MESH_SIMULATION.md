@@ -37,7 +37,7 @@ The simulation record contains no plaintext instruction. Packet envelopes and fi
 
 `MeshPacketRepository` provides packet lookup and a single atomic conditional forwarding operation. The operation matches the expected packet state, current holder, positive TTL, and absence of the deterministic forwarding event. It adds the receiver and event, increments `hopCount`, decrements `ttlRemaining` exactly once, and writes the resulting status in one MongoDB update. A failed conditional update is treated as a concurrent or duplicate no-op, not as a second delivery.
 
-`MeshSimulationService` composes those interfaces. A round sorts source and peer IDs for reproducibility, skips unavailable peers and existing holders (including the immediate sender), and returns per-event outcomes. It checks the referenced instruction's absolute `expiresAt` independently of hop TTL.
+`MeshSimulationService` composes those interfaces. A round sorts source and peer IDs for reproducibility, skips bridge devices as forwarding sources, unavailable peers and existing holders (including the immediate sender), and returns per-event outcomes. It checks the referenced instruction's absolute `expiresAt` independently of hop TTL.
 
 Bridge collection returns encrypted packet references and metadata only. Collection does not transition to `UPLOAD_PENDING`, `UPLOAD_ACKNOWLEDGED`, or a financial state. Those transitions require a later, separate Phase 7 operation.
 
@@ -45,7 +45,7 @@ Bridge collection returns encrypted packet references and metadata only. Collect
 
 - Injection associates the existing packet with an available source device; packet status remains `INJECTED`.
 - A successful non-bridge delivery records one forwarding event and moves the packet to `RELAYED`.
-- A successful delivery to an available bridge records the event and moves the packet to `HELD_BY_BRIDGE`.
+- A successful delivery to an available bridge records the event and moves the packet to `HELD_BY_BRIDGE`. A bridge is a collection endpoint, not a relay: it never forwards a packet to its peers. Reaching one bridge does not terminate other relay branches. The simulation continues processing the remaining non-bridge holders and can deliver the same packet to multiple reachable bridges; each bridge can collect its own encrypted reference once. Additional bridge deliveries preserve the `HELD_BY_BRIDGE` status while recording another forwarding event. The packet-wide TTL is consumed once per successful forwarding event, including deliveries to bridges.
 - A packet at hop TTL zero is never forwarded. If a final successful relay delivery consumes its last hop, the packet is marked `TTL_EXPIRED`; an available bridge can still hold a packet delivered to it by the final hop for collection.
 - An absolute instruction expiry is checked against the referenced `PaymentInstruction.expiresAt` before forwarding or collection. Expiry never replenishes hop TTL.
 - Collection records the bridge as having collected the packet. It leaves mesh status at `HELD_BY_BRIDGE`; collection is neither upload nor acknowledgement.
@@ -65,7 +65,7 @@ The existing `MESH_PACKET_TRANSITIONS` map remains authoritative. The repository
 - `GET /api/mesh/state` — read simulated devices and packet transport state.
 - `POST /api/mesh/bridges/{deviceId}/collect` — collect eligible encrypted packet references held by a bridge.
 
-The current application has no authentication middleware. These endpoints are development simulation controls, not production-authorized APIs. They must not be presented as production device registration or bridge authentication.
+The current application has no authentication middleware. These endpoints are development simulation controls and are mounted only when `NODE_ENV` is not `production`. Production requests to these paths receive the normal not-found response. This is a deployment boundary, not device authentication or bridge authentication; production mesh networking still requires an authenticated and authorized design.
 
 ## Error handling and concurrency
 

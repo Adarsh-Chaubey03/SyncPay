@@ -268,6 +268,28 @@ describe('MeshSimulationService', () => {
     });
   });
 
+  it('delivers to multiple reachable bridges in deterministic order without stopping other branches', async () => {
+    devices.register({ deviceId: 'bridge-2', role: 'BRIDGE' });
+    devices.connect('sender-1', 'bridge-1');
+    devices.connect('sender-1', 'bridge-2');
+    await service.injectPacket('packet-1', 'sender-1');
+
+    const result = await service.runGossipRound();
+
+    expect(result.forwarded).toBe(2);
+    expect(repository.packets.get('packet-1')).toMatchObject({
+      status: 'HELD_BY_BRIDGE',
+      hopCount: 2,
+      ttlRemaining: 1,
+      simulation: {
+        holderDeviceIds: ['sender-1', 'bridge-1', 'bridge-2'],
+      },
+    });
+    expect(repository.packets.get('packet-1')?.simulation?.forwardingHistory).toHaveLength(2);
+    expect((await service.collectBridgePackets('bridge-1'))).toHaveLength(1);
+    expect((await service.collectBridgePackets('bridge-2'))).toHaveLength(1);
+  });
+
   it('collects bridge-held encrypted packets once without acknowledging or settling them', async () => {
     devices.connect('sender-1', 'bridge-1');
     await service.injectPacket('packet-1', 'sender-1');
