@@ -8,8 +8,6 @@ import { loadEnvironment } from './config/env.js';
 import { loadRsaKeyManager } from './crypto/rsa-key-manager.js';
 import { createCryptoRouter } from './routes/crypto.js';
 import { createMeshRouter } from './routes/mesh.js';
-import { createClientSyncRoutes } from './routes/client-sync.js';
-import { createStatusRoutes } from './routes/status.js';
 import { MeshSimulationService } from './services/mesh-simulation-service.js';
 import { BridgeIngestionService } from './services/bridge-ingestion-service.js';
 import { RedisCoordinator } from './services/redis-coordinator.js';
@@ -31,11 +29,9 @@ export function createApp(
   app.use(express.json({ limit: '1mb' }));
   app.use(healthRouter);
   app.use(createCryptoRouter(rsaKeys, env));
-  app.use('/api/status', createStatusRoutes());
   if (env.NODE_ENV !== 'production') {
     const bridgeAuth = createBridgeAuth(env);
     app.use(createMeshRouter(meshSimulation));
-    app.use('/api/sync', createClientSyncRoutes({ rsaKeys, meshService: meshSimulation }));
     const redis = new RedisCoordinator(env.REDIS_URL);
     const bridgeService = new BridgeIngestionService({ rsaKeys, redis });
     app.use(createBridgeRouter(env, bridgeService));
