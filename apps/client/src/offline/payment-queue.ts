@@ -8,7 +8,7 @@ import { computeCiphertextHash } from '../crypto/payment-crypto.js';
 import { assertLocalPacketTransition, assertLocalPaymentTransition } from './payment-lifecycle.js';
 
 const DATABASE_NAME = 'syncpay-offline-payment-queue';
-const DATABASE_VERSION = 4; // Version 4 removes the obsolete sync-status index
+const DATABASE_VERSION = 4;
 const PACKETS_STORE = 'queuedPackets';
 const PAYMENTS_STORE = 'paymentLifecycle';
 const CONFIG_STORE = 'offlineConfig';
@@ -37,13 +37,27 @@ async function openDatabase(): Promise<IDBDatabase> {
   const database = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     let settled = false;
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const database = request.result;
       if (!database.objectStoreNames.contains(PACKETS_STORE)) {
         database.createObjectStore(PACKETS_STORE, { keyPath: 'packetId' });
       }
       const packets = request.transaction?.objectStore(PACKETS_STORE);
       if (!packets) throw new Error('INDEXED_DB_UPGRADE_FAILED');
+      if (event.oldVersion < 4) {
+        const cursorRequest = packets.openCursor();
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result;
+          if (!cursor) return;
+          const packet = cursor.value as Record<string, unknown>;
+          delete packet.syncStatus;
+          delete packet.syncAttempts;
+          delete packet.lastSyncAttempt;
+          delete packet.lastSyncError;
+          cursor.update(packet);
+          cursor.continue();
+        };
+      }
       if (!packets.indexNames.contains('instructionId')) {
         packets.createIndex('instructionId', 'instructionId', { unique: true });
       }
@@ -62,10 +76,7 @@ async function openDatabase(): Promise<IDBDatabase> {
       if (!packets.indexNames.contains('createdAt')) {
         packets.createIndex('createdAt', 'createdAt', { unique: false });
       }
-      // Remove the Phase 8 sync-only index when upgrading existing local databases.
-      if (packets.indexNames.contains('syncStatus')) {
-        packets.deleteIndex('syncStatus');
-      }
+      if (packets.indexNames.contains('syncStatus')) packets.deleteIndex('syncStatus');
       if (!database.objectStoreNames.contains(PAYMENTS_STORE)) {
         database.createObjectStore(PAYMENTS_STORE, { keyPath: 'instructionId' });
       }

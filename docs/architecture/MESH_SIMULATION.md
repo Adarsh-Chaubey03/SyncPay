@@ -2,9 +2,14 @@
 
 ## Scope and constraints
 
-Phase 6 is a deterministic software simulation. It does not discover nearby devices or use Bluetooth, Wi-Fi Direct, NFC, or any radio transport. A simulated device is not an authenticated user or a verified cryptographic signing device.
+The mesh is a deterministic software simulation. It does not discover nearby devices or use Bluetooth, Wi-Fi Direct, NFC, or any radio transport. A simulated device is not an authenticated user or a verified cryptographic signing device.
 
-The simulation consumes an existing persisted Phase 5 `MeshPacket`. It preserves its packet ID, instruction ID, ciphertext hash, envelope fingerprint, and encrypted envelope. A client-side IndexedDB packet is not automatically uploaded to the server by Phase 6; the simulation accepts a packet only after it exists in the server's MongoDB `MeshPacket` collection through the pre-existing Phase 5 processing boundary. Phase 6 does not add another payment-ingestion or decryption path.
+The dashboard creates signed encrypted packets locally and sends them to
+`POST /api/demo/send`. That route verifies the signing device and delegates
+envelope validation and durable packet creation to the existing
+`PaymentInstructionProcessor`; it does not accept plaintext payment fields.
+The persisted packet then enters the mesh. The simulation also supports
+injecting an already-persisted packet by ID for testing.
 
 ## Components and responsibilities
 
@@ -14,6 +19,7 @@ The simulation consumes an existing persisted Phase 5 `MeshPacket`. It preserves
 | `MeshSimulationService`   | Validate packet/device eligibility, perform deterministic gossip rounds, enforce mesh lifecycle, collect bridge-held packet references, and emit safe result DTOs. |
 | `MeshPacket` model        | Durable packet identity, encrypted envelope, lifecycle, hop/TTL values, simulation source/holders, forwarding event history, and bridge collection identifiers.    |
 | Mesh routes               | Validate HTTP input, call the simulation service, and map domain errors to HTTP responses. They contain no propagation logic.                                      |
+| `BridgeIngestionService`  | Revalidate bridge packets and settle eligible instructions with MongoDB transactions; Redis is coordination-only.                                                  |
 | React dashboard           | Expose simulation controls and display devices, peer links, packet hops, remaining TTL, bridge holdings, and failures. API polling is used for refreshed state.    |
 
 No separate worker, broker, microservice, or realtime dependency is needed. The repository has no Socket.IO server or client dependency, so Phase 6 uses explicit REST requests and polling instead of adding Socket.IO to this phase.
@@ -22,7 +28,7 @@ No separate worker, broker, microservice, or realtime dependency is needed. The 
 
 Device and peer configuration is held in an in-memory registry scoped to one server process. A server restart clears simulated devices and links; callers must register them again. This follows ADR-003 and keeps simulation topology independent from production `Device` identity.
 
-The MongoDB `MeshPacket` remains the durable packet record. Phase 6 adds a simulation subdocument with:
+The MongoDB `MeshPacket` remains the durable packet record. Its simulation subdocument stores:
 
 - The source device ID.
 - A set of device IDs that currently hold the packet.
@@ -39,7 +45,12 @@ The simulation record contains no plaintext instruction. Packet envelopes and fi
 
 `MeshSimulationService` composes those interfaces. A round sorts source and peer IDs for reproducibility, skips bridge devices as forwarding sources, unavailable peers and existing holders (including the immediate sender), and returns per-event outcomes. It checks the referenced instruction's absolute `expiresAt` independently of hop TTL.
 
-Bridge collection returns encrypted packet references and metadata only. Collection does not transition to `UPLOAD_PENDING`, `UPLOAD_ACKNOWLEDGED`, or a financial state. Those transitions require a later, separate Phase 7 operation.
+Bridge collection returns encrypted packet references and metadata only.
+`POST /api/mesh/flush` submits those references through the same bridge ingestion
+service as the bridge API. The service validates signature, freshness, replay
+state, account constraints, and packet integrity, then performs debit, credit,
+and transaction-record writes in one MongoDB transaction. Upload/packet
+transport states remain distinct from final settlement status.
 
 ## Lifecycle and TTL
 
@@ -49,6 +60,7 @@ Bridge collection returns encrypted packet references and metadata only. Collect
 - A packet at hop TTL zero is never forwarded. If a final successful relay delivery consumes its last hop, the packet is marked `TTL_EXPIRED`; an available bridge can still hold a packet delivered to it by the final hop for collection.
 - An absolute instruction expiry is checked against the referenced `PaymentInstruction.expiresAt` before forwarding or collection. Expiry never replenishes hop TTL.
 - Collection records the bridge as having collected the packet. It leaves mesh status at `HELD_BY_BRIDGE`; collection is neither upload nor acknowledgement.
+- Reset restores the default in-memory topology and clears movement metadata only for active packets. It never restores consumed TTL or changes terminal packet, account, or transaction history.
 - Duplicate injection and duplicate forwarding are idempotent. Forward event ID is derived from packet ID, source device, and target device; a device can hold a given packet only once.
 
 The existing `MESH_PACKET_TRANSITIONS` map remains authoritative. The repository's atomic predicate prevents competing requests from applying the same event twice. Each event's conditional update is a single-document atomic write; Phase 6 does not claim MongoDB multi-document transaction coverage.
@@ -64,6 +76,9 @@ The existing `MESH_PACKET_TRANSITIONS` map remains authoritative. The repository
 - `POST /api/mesh/gossip-rounds` — execute one deterministic round.
 - `GET /api/mesh/state` — read simulated devices and packet transport state.
 - `POST /api/mesh/bridges/{deviceId}/collect` — collect eligible encrypted packet references held by a bridge.
+- `POST /api/demo/send` — validate and persist a signed encrypted payment, then inject its packet.
+- `POST /api/mesh/flush` — submit bridge-held packets for deferred validation and settlement.
+- `POST /api/mesh/reset` — restore the default simulated topology and active movement state.
 
 The current application has no authentication middleware. These endpoints are development simulation controls and are mounted only when `NODE_ENV` is not `production`. Production requests to these paths receive the normal not-found response. This is a deployment boundary, not device authentication or bridge authentication; production mesh networking still requires an authenticated and authorized design.
 
@@ -71,6 +86,9 @@ The current application has no authentication middleware. These endpoints are de
 
 Invalid IDs, nonexistent devices, unavailable senders/targets, non-bridge collection attempts, absent persisted packets, expired instructions, invalid lifecycle transitions, and storage errors are explicit failures. Duplicate event application returns a no-op result. Per-process simulation rounds are serialized; MongoDB conditional updates remain the durable guard against duplicate packet events across concurrent route calls. Device registry mutations are synchronous in-process updates.
 
-## Phase 7 handoff
+## Runtime limitations
 
-Bridge collection exposes packet ID, instruction ID, ciphertext hash, envelope fingerprint, encrypted envelope, hop count, and TTL. It does not decrypt the envelope, call payment processing, create a bridge upload, mark acknowledgement, or settle a transaction. Phase 7 can define an authenticated bridge-upload adapter that consumes these encrypted references and owns subsequent upload/processing states.
+The default mesh topology and device availability are process-local and reset
+when the server restarts. Demo and bridge routes are not mounted in production.
+This does not model real radios, production identity provisioning, UPI/NPCI, or
+real-money transfers.

@@ -13,13 +13,15 @@ describe('App', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders the offline payment interface', () => {
+  it('renders the offline payment and settlement workflow', () => {
     render(<App />);
     expect(screen.getByRole('heading', { name: 'SyncPay' })).toBeInTheDocument();
-    expect(screen.getByText(/creates payment instructions/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Create payment instruction' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Offline packet queue' })).toBeInTheDocument();
-    expect(screen.getByText('Recipient Account ID')).toBeInTheDocument();
-    expect(screen.getByText(/this device is not transmission-ready/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Recipient account')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Prepare sender device' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Flush bridges' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reset simulation' })).toBeInTheDocument();
   });
 
   it('registers a simulated mesh device and refreshes the visible topology', async () => {

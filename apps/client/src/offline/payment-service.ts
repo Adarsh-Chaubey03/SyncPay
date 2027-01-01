@@ -1,7 +1,8 @@
-import type {
-  LocalPaymentLifecycle,
-  OfflineQueuedPacket,
-  SignedPaymentInstruction,
+import {
+  DEFAULT_MESH_TTL,
+  type LocalPaymentLifecycle,
+  type OfflineQueuedPacket,
+  type SignedPaymentInstruction,
 } from '@syncpay/shared';
 import {
   encryptSignedInstruction,
@@ -199,12 +200,13 @@ export class OfflinePaymentCreationService {
     const packet: OfflineQueuedPacket = {
       packetId: `packet-${canonical.instructionId}`,
       instructionId: canonical.instructionId,
+      signingDeviceId: config.deviceId,
       ciphertextHash,
       ciphertextHashVersion: 2,
       encryptedEnvelope: envelope,
       envelopeFingerprint: fingerprint,
       hopCount: 0,
-      ttlRemaining: 3,
+      ttlRemaining: DEFAULT_MESH_TTL,
       status: 'QUEUED',
       createdAt,
       updatedAt: createdAt,

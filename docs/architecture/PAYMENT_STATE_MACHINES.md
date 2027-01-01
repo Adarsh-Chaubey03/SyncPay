@@ -1,6 +1,6 @@
 # Payment and Transport State Machines
 
-The machine definitions are exported from `packages/shared/src/state-machines.ts`. They are contracts, not an execution service. Each record stores only the state belonging to its own lifecycle; packet delivery does not imply payment validity, and an upload acknowledgement does not imply settlement.
+The machine definitions are exported from `packages/shared/src/state-machines.ts` and used by the local payment lifecycle, mesh simulation, and bridge-ingestion workflow. Each record stores only the state belonging to its own lifecycle; packet delivery does not imply payment validity, and an upload acknowledgement does not imply settlement.
 
 ## Payment instruction
 
@@ -27,7 +27,7 @@ stateDiagram-v2
 | `QUEUED`    | The intent is ready for transport.                                                 | Sender-side queue policy may discard it; backend cannot rewrite intent history.      |
 | `DISCARDED` | The intent will not be sent further, including local policy expiry/TTL exhaustion. | Sender-side queue policy or an authorized backend rejection/expiry policy. Terminal. |
 
-No transition returns to an earlier state. Settlement and final failure are represented by `Transaction`, not copied into instruction state. Instruction expiry is a timestamp and does not by itself cause a state change; the authorized workflow must record the discard decision.
+No transition returns to an earlier state. Settlement and final failure are represented by `Transaction`, not copied into instruction state. Instruction expiry is checked by payment validation and processing; local queue expiry also records the discard decision.
 
 ## Mesh packet transport
 
@@ -62,7 +62,7 @@ stateDiagram-v2
 | `UPLOAD_FAILED`       | Upload attempt failed and can be retried.            | Backend transport boundary/bridge retry workflow.          |
 | `TTL_EXPIRED`         | Hop budget is exhausted and forwarding stops.        | Mesh simulator/relay. Terminal transport state.            |
 
-The only retry transition is `UPLOAD_FAILED` to `UPLOAD_PENDING`. Upload acknowledgement is not proof of signature validation, account authorization, or successful financial settlement.
+The only retry transition is `UPLOAD_FAILED` to `UPLOAD_PENDING`. The bridge-ingestion service validates packet references and signed instructions before writing an upload result. Upload acknowledgement is not proof of successful financial settlement; transaction outcome remains authoritative for the ledger.
 
 ## Transaction ledger
 
@@ -81,8 +81,8 @@ stateDiagram-v2
 | `SETTLED`  | Atomic debit, credit, and transaction record committed.                 | Settlement service, only inside the successful MongoDB transaction. Terminal. |
 | `REJECTED` | Processing ended without balance mutation, with a failure code.         | Backend validation/settlement coordinator. Terminal.                          |
 
-No transition exists from either terminal state, nor directly from `PENDING` back to `PENDING`. A retry/recovery policy must use the durable idempotency record and must not overwrite an established terminal outcome.
+No transition exists from either terminal state, nor directly from `PENDING` back to `PENDING`. The settlement service uses durable MongoDB records and transaction boundaries; Redis is coordination-only and cannot establish or override a financial outcome.
 
 ## Rejected transitions and enforcement
 
-Every transition absent from the exported adjacency maps is invalid. The maps are descriptive definitions only; Phase 3 does not provide authorization checks or transition mutation functions. Future services must enforce actor authority, compare-and-set the expected current state, persist the state and audit metadata, and use MongoDB transactions for ledger state changes. A MongoDB enum validator constrains allowed values but does not enforce transition history.
+Every transition absent from the exported adjacency maps is invalid. Client and server services validate lifecycle transitions, and MongoDB conditional updates prevent duplicate mesh forwarding. Financial settlement, including debit, credit, and transaction recording, is performed atomically in a MongoDB transaction. Production user authentication and bridge provisioning are not part of this local simulation.

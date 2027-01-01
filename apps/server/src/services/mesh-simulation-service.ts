@@ -19,7 +19,13 @@ type Clock = () => Date;
 
 type MeshPacketRepository = Pick<
   MongooseMeshPacketRepository,
-  'get' | 'listSimulationPackets' | 'inject' | 'forward' | 'markExpired' | 'collect'
+  | 'get'
+  | 'listSimulationPackets'
+  | 'inject'
+  | 'forward'
+  | 'markExpired'
+  | 'collect'
+  | 'resetSimulation'
 >;
 
 function assertTransition(from: MeshPacketStatus, to: MeshPacketStatus): void {
@@ -50,11 +56,24 @@ function forwardingEventId(packetId: string, fromDeviceId: string, toDeviceId: s
   return `${packetId}:${fromDeviceId}:${toDeviceId}`;
 }
 
+export function createDefaultMeshDeviceRegistry(): SimulatedDeviceRegistry {
+  const devices = new SimulatedDeviceRegistry();
+  const senders = ['phone-alice', 'phone-bob', 'phone-carol', 'phone-dave'];
+  for (const deviceId of senders) devices.register({ deviceId, role: 'SENDER' });
+  devices.register({ deviceId: 'phone-relay-1', role: 'RELAY' });
+  devices.register({ deviceId: 'phone-relay-2', role: 'RELAY' });
+  devices.register({ deviceId: 'phone-bridge', role: 'BRIDGE' });
+  for (const deviceId of senders) devices.connect(deviceId, 'phone-relay-1');
+  devices.connect('phone-relay-1', 'phone-relay-2');
+  devices.connect('phone-relay-2', 'phone-bridge');
+  return devices;
+}
+
 export class MeshSimulationService {
   private roundQueue: Promise<void> = Promise.resolve();
 
   constructor(
-    readonly devices = new SimulatedDeviceRegistry(),
+    readonly devices = createDefaultMeshDeviceRegistry(),
     private readonly packets: MeshPacketRepository = new MongooseMeshPacketRepository(),
     private readonly clock: Clock = () => new Date(),
   ) {}
@@ -93,6 +112,21 @@ export class MeshSimulationService {
       devices: this.devices.list(),
       packets: packets.map(publicPacket),
     };
+  }
+
+  async reset(): Promise<{ packetsReset: number }> {
+    const packetsReset = await this.packets.resetSimulation();
+    this.devices.reset();
+    const defaults = createDefaultMeshDeviceRegistry();
+    for (const device of defaults.list()) {
+      this.devices.register({ deviceId: device.deviceId, role: device.role });
+    }
+    for (const device of defaults.list()) {
+      for (const peerId of device.connectedPeerIds) {
+        if (device.deviceId < peerId) this.devices.connect(device.deviceId, peerId);
+      }
+    }
+    return { packetsReset };
   }
 
   async collectBridgePackets(bridgeDeviceId: string): Promise<BridgeCollectedPacket[]> {
@@ -150,7 +184,7 @@ export class MeshSimulationService {
         continue;
       }
       if (packet.ttlRemaining <= 0) {
-        if (await this.packets.markExpired(packet, now)) {
+        if (packet.status !== 'HELD_BY_BRIDGE' && (await this.packets.markExpired(packet, now))) {
           expired += 1;
           outcomes.push({
             packetId: packet.packetId,
@@ -167,7 +201,8 @@ export class MeshSimulationService {
         packet.status !== 'INJECTED' &&
         packet.status !== 'RELAYED' &&
         packet.status !== 'HELD_BY_BRIDGE'
-      ) continue;
+      )
+        continue;
       const holders = packet.simulation?.holderDeviceIds ?? [];
       const roundHolders = [...holders].sort((left, right) => left.localeCompare(right));
       for (const fromDeviceId of roundHolders) {
@@ -235,11 +270,12 @@ export class MeshSimulationService {
             break;
           }
 
-          const status = target.bridgeEnabled || packet.status === 'HELD_BY_BRIDGE'
-            ? 'HELD_BY_BRIDGE'
-            : packet.ttlRemaining === 1
-              ? 'TTL_EXPIRED'
-              : 'RELAYED';
+          const status =
+            target.bridgeEnabled || packet.status === 'HELD_BY_BRIDGE'
+              ? 'HELD_BY_BRIDGE'
+              : packet.ttlRemaining === 1
+                ? 'TTL_EXPIRED'
+                : 'RELAYED';
           this.assertForwardTransition(packet.status, status);
           const event: MeshForwardingEvent = {
             eventId: forwardingEventId(packet.packetId, fromDeviceId, toDeviceId),

@@ -23,6 +23,20 @@ export type ForwardPacketInput = {
 };
 
 export class MongooseMeshPacketRepository {
+  async resetSimulation(): Promise<number> {
+    const result = await MeshPacketModel.updateMany(
+      {
+        status: { $in: ['INJECTED', 'FORWARDING', 'RELAYED', 'HELD_BY_BRIDGE'] },
+        'simulation.sourceDeviceId': { $exists: true },
+      },
+      {
+        $set: { status: 'INJECTED', updatedAt: new Date() },
+        $unset: { simulation: 1 },
+      },
+    ).exec();
+    return result.modifiedCount;
+  }
+
   async get(packetId: string): Promise<MeshPacketSnapshot | undefined> {
     const packet = await MeshPacketModel.findOne({ packetId }).exec();
     return packet ? this.snapshot(packet) : undefined;
@@ -55,7 +69,7 @@ export class MongooseMeshPacketRepository {
           },
         },
       },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).exec();
     if (packet) return this.snapshot(packet);
 
@@ -84,7 +98,7 @@ export class MongooseMeshPacketRepository {
         $addToSet: { 'simulation.holderDeviceIds': event.toDeviceId },
         $push: { 'simulation.forwardingHistory': event },
       },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).exec();
     return updated ? this.snapshot(updated, packet.expiresAt) : undefined;
   }

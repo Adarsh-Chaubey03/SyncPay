@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
-  BridgeCollectedPacket,
   BridgeUpload,
   GossipRoundResult,
   MeshSimulationState,
@@ -19,6 +18,21 @@ import { OfflinePaymentCreationService } from './offline/payment-service.js';
 type SyncConfigResponse = {
   keyId: string;
   publicKeyPem: string;
+};
+
+type DemoAccount = {
+  accountId: string;
+  vpa: string;
+  ownerUserId: string;
+  displayName: string;
+  currency: string;
+  balanceMinor: number;
+  status: string;
+};
+
+const bridgeHeaders = {
+  authorization: `Bearer ${import.meta.env.VITE_SYNC_PAY_DEV_BRIDGE_TOKEN ?? 'syncpay-dev-bridge-token'}`,
+  'x-syncpay-bridge-device-id': 'phone-bridge',
 };
 
 const queue = new OfflinePaymentQueue();
@@ -58,9 +72,10 @@ async function meshRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 export default function App() {
   const [config, setConfig] = useState<OfflinePaymentConfig>({
-    senderAccountId: '',
-    deviceId: `device-${crypto.randomUUID()}`,
+    senderAccountId: 'account-alice',
+    deviceId: 'phone-alice',
     signingKeyId: '',
+    ownerUserId: 'user-demo-alice',
     currency: 'INR',
   });
   const [recipientAccountId, setRecipientAccountId] = useState('');
@@ -87,22 +102,21 @@ export default function App() {
   const [peerDeviceId, setPeerDeviceId] = useState('');
   const [meshPacketId, setMeshPacketId] = useState('');
   const [sourceDeviceId, setSourceDeviceId] = useState('');
-  const [bridgeDeviceId, setBridgeDeviceId] = useState('');
-  const [collectedPackets, setCollectedPackets] = useState<BridgeCollectedPacket[]>([]);
   const [lastGossipRound, setLastGossipRound] = useState<GossipRoundResult>();
-  const [bridgeUpload, setBridgeUpload] = useState<BridgeUpload>();
-  const [bridgeUploadBusy, setBridgeUploadBusy] = useState(false);
+  const [bridgeUploads, setBridgeUploads] = useState<BridgeUpload[]>([]);
+  const [sendingPacketId, setSendingPacketId] = useState('');
   const [phase7Error, setPhase7Error] = useState('');
-  const [accounts, setAccounts] = useState<
-    Array<{ accountId: string; currency: string; balanceMinor: number; status: string }>
-  >([]);
+  const [accounts, setAccounts] = useState<DemoAccount[]>([]);
   const [transactions, setTransactions] = useState<
     Array<{
       transactionId: string;
+      senderAccountId: string;
+      recipientAccountId: string;
       status: 'PENDING' | 'SETTLED' | 'REJECTED';
       failureCode?: string;
       amountMinor: number;
       currency: string;
+      createdAt: string;
     }>
   >([]);
 
@@ -123,6 +137,7 @@ export default function App() {
     const handleOffline = () => setOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    if (navigator.onLine) void refreshPhase7Status();
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -181,14 +196,38 @@ export default function App() {
     await queue.saveConfig(persistedConfig);
   }
 
+  async function selectSenderAccount(accountId: string): Promise<void> {
+    const account = accounts.find((candidate) => candidate.accountId === accountId);
+    if (!account) return;
+    const senderName = account.vpa.split('@')[0];
+    await saveConfig({
+      ...config,
+      senderAccountId: account.accountId,
+      ownerUserId: account.ownerUserId,
+      deviceId: `phone-${senderName}`,
+      signingKeyId: `key-phone-${senderName}`,
+    });
+  }
+
   async function registerDevice(): Promise<void> {
     setRegistering(true);
     setError('');
     try {
       const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? '';
+      const response = await fetch(`${baseUrl}/api/crypto/rsa-public-key`);
+      if (!response.ok) throw new Error('PUBLIC_CRYPTO_CONFIG_FETCH_FAILED');
+      const remote = (await response.json()) as SyncConfigResponse;
+      if (!remote.keyId || !remote.publicKeyPem) throw new Error('INVALID_PUBLIC_CRYPTO_CONFIG');
+      const readyConfig = {
+        ...config,
+        rsaKeyId: remote.keyId,
+        rsaPublicKeyPem: remote.publicKeyPem,
+        signingKeyId: config.signingKeyId || `key-${config.deviceId}`,
+      };
+      await saveConfig(readyConfig);
       const registered = await paymentService.registerDevice(
-        config,
-        config.ownerUserId ?? '',
+        readyConfig,
+        readyConfig.ownerUserId ?? '',
         baseUrl,
       );
       setConfig(registered);
@@ -198,26 +237,6 @@ export default function App() {
       setError(caught instanceof Error ? caught.message : 'DEVICE_REGISTRATION_FAILED');
     } finally {
       setRegistering(false);
-    }
-  }
-
-  async function syncPublicRsaConfig(): Promise<void> {
-    setError('');
-    try {
-      const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? '';
-      if (!baseUrl)
-        throw new Error('VITE_API_BASE_URL is required to fetch public crypto configuration.');
-      const response = await fetch(`${baseUrl}/api/crypto/rsa-public-key`);
-      if (!response.ok) throw new Error('PUBLIC_CRYPTO_CONFIG_FETCH_FAILED');
-      const remote = (await response.json()) as SyncConfigResponse;
-      if (!remote.keyId || !remote.publicKeyPem) throw new Error('INVALID_PUBLIC_CRYPTO_CONFIG');
-      await saveConfig({
-        ...config,
-        rsaKeyId: remote.keyId,
-        rsaPublicKeyPem: remote.publicKeyPem,
-      });
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'PUBLIC_CRYPTO_CONFIG_FETCH_FAILED');
     }
   }
 
@@ -265,6 +284,31 @@ export default function App() {
     await queue.deletePacket(packetId);
     setSelectedPacketId('');
     await refreshQueue();
+  }
+
+  async function sendPacketToMesh(packet: OfflineQueuedPacket): Promise<void> {
+    setSendingPacketId(packet.packetId);
+    setMeshError('');
+    setMeshMessage('');
+    try {
+      const sourceDeviceId = packet.signingDeviceId ?? config.deviceId;
+      const sent = await meshRequest<{ packetId: string; status: string }>('/api/demo/send', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceDeviceId,
+          ttlRemaining: packet.ttlRemaining,
+          encryptedEnvelope: packet.encryptedEnvelope,
+          envelopeFingerprint: packet.envelopeFingerprint,
+          ciphertextHash: packet.ciphertextHash,
+        }),
+      });
+      await refreshMeshState();
+      setMeshMessage(`Encrypted packet ${sent.packetId} injected at ${sourceDeviceId}.`);
+    } catch (caught) {
+      setMeshError(caught instanceof Error ? caught.message : 'DEMO_PAYMENT_SEND_FAILED');
+    } finally {
+      setSendingPacketId('');
+    }
   }
 
   async function performMeshAction(
@@ -340,76 +384,40 @@ export default function App() {
     }, 'Gossip round completed.');
   }
 
-  async function collectBridgePackets(): Promise<void> {
-    await performMeshAction(async () => {
-      const result = await meshRequest<{ packets: BridgeCollectedPacket[] }>(
-        `/api/mesh/bridges/${encodeURIComponent(bridgeDeviceId)}/collect`,
-        { method: 'POST' },
-      );
-      setCollectedPackets(result.packets);
-    }, 'Bridge collection completed; no upload or settlement was performed.');
-  }
-
-  async function uploadCollectedPackets(): Promise<void> {
-    if (!bridgeDeviceId || collectedPackets.length === 0) return;
-    setBridgeUploadBusy(true);
+  async function flushBridgePackets(): Promise<void> {
+    setMeshBusy(true);
     setPhase7Error('');
     try {
-      const response = await meshRequest<{ ok: true; data: BridgeUpload }>('/api/bridge/ingest', {
+      const response = await meshRequest<{ uploads: BridgeUpload[] }>('/api/mesh/flush', {
         method: 'POST',
-        body: JSON.stringify({
-          packets: collectedPackets.map((packet) => ({
-            packetId: packet.packetId,
-            instructionId: packet.instructionId,
-            ciphertextHash: packet.ciphertextHash,
-            encryptedEnvelope: packet.encryptedEnvelope,
-            envelopeFingerprint: packet.envelopeFingerprint,
-          })),
-        }),
-        headers: {
-          'content-type': 'application/json',
-          authorization: 'Bearer syncpay-dev-bridge-token',
-          'x-syncpay-bridge-device-id': bridgeDeviceId,
-        },
       });
-      setBridgeUpload(response.data);
-      await refreshPhase7Status(response.data.uploadId);
+      setBridgeUploads(response.uploads);
+      await Promise.all([refreshMeshState(), refreshPhase7Status()]);
     } catch (caught) {
-      setPhase7Error(caught instanceof Error ? caught.message : 'BRIDGE_UPLOAD_FAILED');
+      setPhase7Error(caught instanceof Error ? caught.message : 'BRIDGE_FLUSH_FAILED');
     } finally {
-      setBridgeUploadBusy(false);
+      setMeshBusy(false);
     }
   }
 
-  async function refreshPhase7Status(uploadId?: string): Promise<void> {
+  async function resetMeshSimulation(): Promise<void> {
+    await performMeshAction(async () => {
+      await meshRequest('/api/mesh/reset', { method: 'POST' });
+      setBridgeUploads([]);
+      setLastGossipRound(undefined);
+    }, 'Mesh simulation reset; account balances and transaction history were preserved.');
+    await refreshPhase7Status();
+  }
+
+  async function refreshPhase7Status(): Promise<void> {
     try {
-      if (uploadId) {
-        const uploadResponse = await meshRequest<{ ok: true; data: BridgeUpload }>(
-          `/api/bridge/uploads/${encodeURIComponent(uploadId)}`,
-          {
-            headers: {
-              authorization: 'Bearer syncpay-dev-bridge-token',
-              'x-syncpay-bridge-device-id': bridgeDeviceId,
-            },
-          },
-        );
-        setBridgeUpload(uploadResponse.data);
-      }
       const accountResponse = await meshRequest<{
         ok: true;
         data: {
-          items: Array<{
-            accountId: string;
-            currency: string;
-            balanceMinor: number;
-            status: string;
-          }>;
+          items: DemoAccount[];
         };
       }>('/api/accounts', {
-        headers: {
-          authorization: 'Bearer syncpay-dev-bridge-token',
-          'x-syncpay-bridge-device-id': bridgeDeviceId,
-        },
+        headers: bridgeHeaders,
       });
       setAccounts(accountResponse.data.items);
       const transactionResponse = await meshRequest<{
@@ -421,13 +429,13 @@ export default function App() {
             failureCode?: string;
             amountMinor: number;
             currency: string;
+            senderAccountId: string;
+            recipientAccountId: string;
+            createdAt: string;
           }>;
         };
       }>('/api/transactions', {
-        headers: {
-          authorization: 'Bearer syncpay-dev-bridge-token',
-          'x-syncpay-bridge-device-id': bridgeDeviceId,
-        },
+        headers: bridgeHeaders,
       });
       setTransactions(transactionResponse.data.items);
     } catch (caught) {
@@ -440,7 +448,7 @@ export default function App() {
     (device) => device.deviceId === selectedMeshDeviceId,
   );
   const peers = meshState.devices.filter((device) => device.deviceId !== selectedMeshDeviceId);
-  const bridges = meshState.devices.filter((device) => device.role === 'BRIDGE');
+  const senderAccounts = accounts.filter((account) => account.accountId !== recipientAccountId);
 
   return (
     <main className="app-shell">
@@ -455,78 +463,52 @@ export default function App() {
       </header>
 
       <section className="notice">
-        SyncPay creates payment instructions. Saving locally does not transfer money or prove mesh
-        delivery. Device registration is development-only and does not provide production
-        authentication.
+        This local simulation signs and encrypts payment instructions on your device, routes them
+        through simulated peers, and settles eligible transfers in MongoDB. It does not connect to
+        UPI/NPCI or move real money.
       </section>
 
       <div className="dashboard">
         <section className="card">
-          <h2>Local setup</h2>
+          <h2>Demo sender device</h2>
           <label>
-            Sender account ID
-            <input
-              value={config.senderAccountId}
-              onChange={(event) =>
-                void saveConfig({ ...config, senderAccountId: event.target.value })
-              }
-              placeholder="account-sender"
-            />
-          </label>
-          <label>
-            Device ID
-            <input
-              value={config.deviceId}
-              onChange={(event) => void saveConfig({ ...config, deviceId: event.target.value })}
-            />
-          </label>
-          <label>
-            Development owner user ID
-            <input
-              value={config.ownerUserId ?? ''}
-              onChange={(event) => void saveConfig({ ...config, ownerUserId: event.target.value })}
-              placeholder="user-demo"
-            />
-          </label>
-          <label>
-            Signing key ID
-            <input
-              value={config.signingKeyId}
-              onChange={(event) => void saveConfig({ ...config, signingKeyId: event.target.value })}
-              placeholder="key-device-1"
-            />
-          </label>
-          <label>
-            Currency
+            Sender account
             <select
-              value={config.currency}
-              onChange={(event) =>
-                void saveConfig({ ...config, currency: event.target.value as 'INR' })
-              }
+              value={config.senderAccountId}
+              onChange={(event) => void selectSenderAccount(event.target.value)}
             >
-              <option value="INR">INR</option>
+              {accounts.map((account) => (
+                <option key={account.accountId} value={account.accountId}>
+                  {account.displayName} · {account.vpa}
+                </option>
+              ))}
             </select>
           </label>
-          <button type="button" className="secondary" onClick={() => void syncPublicRsaConfig()}>
-            Fetch and cache public RSA config
-          </button>
+          <p className="config-status">
+            Signing device: {config.deviceId} · account owner: {config.ownerUserId}
+          </p>
+          <p className="config-status">
+            Signing keys stay in this browser's IndexedDB; only the Ed25519 public key is
+            registered.
+          </p>
           <button
             type="button"
             className="secondary"
-            disabled={registering || !config.ownerUserId?.trim()}
+            disabled={registering || !online || !config.ownerUserId}
             onClick={() => void registerDevice()}
           >
-            {registering ? 'Registering device...' : 'Register device (development only)'}
+            {registering ? 'Preparing device...' : 'Prepare sender device'}
           </button>
           <p className="config-status">
             Device registration:{' '}
             {registrationVerified
-              ? `Registered as ${config.registration?.deviceId ?? config.deviceId}`
-              : 'Not registered; this device is not transmission-ready'}
+              ? `Ready as ${config.registration?.deviceId ?? config.deviceId}`
+              : 'Not prepared'}
           </p>
           <p className="config-status">
             Public encryption key: {config.rsaPublicKeyPem ? 'Cached locally' : 'Not cached'}
           </p>
+          {error && <p className="error">{error}</p>}
         </section>
 
         <section className="card">
@@ -534,20 +516,26 @@ export default function App() {
           {!reviewing ? (
             <>
               <label>
-                Recipient Account ID
-                <input
+                Recipient account
+                <select
                   value={recipientAccountId}
                   onChange={(event) => setRecipientAccountId(event.target.value)}
-                  placeholder="account-recipient"
-                />
+                >
+                  <option value="">Select a recipient</option>
+                  {senderAccounts.map((account) => (
+                    <option key={account.accountId} value={account.accountId}>
+                      {account.displayName} · {account.vpa}
+                    </option>
+                  ))}
+                </select>
               </label>
               <label>
-                Amount (minor units)
+                Amount (minor units; 100 paise = ₹1)
                 <input
                   inputMode="numeric"
                   value={amountMinorText}
                   onChange={(event) => setAmountMinorText(event.target.value)}
-                  placeholder="100"
+                  placeholder="10000"
                 />
               </label>
               <p className="currency">Currency: {config.currency}</p>
@@ -566,7 +554,10 @@ export default function App() {
               <h3>Review</h3>
               <dl>
                 <dt>Recipient</dt>
-                <dd>{recipientAccountId}</dd>
+                <dd>
+                  {accounts.find((account) => account.accountId === recipientAccountId)?.vpa ??
+                    recipientAccountId}
+                </dd>
                 <dt>Amount</dt>
                 <dd>
                   {amountMinorText} {config.currency} minor units
@@ -578,7 +569,7 @@ export default function App() {
                   Edit
                 </button>
                 <button type="button" disabled={busy} onClick={() => void createPayment()}>
-                  {busy ? 'Creating locally...' : 'Create and queue'}
+                  {busy ? 'Signing and encrypting...' : 'Create offline packet'}
                 </button>
               </div>
             </div>
@@ -586,9 +577,21 @@ export default function App() {
 
           {result && (
             <div className="success">
-              <strong>Locally queued</strong>
-              <p>Packet {result.packetId} is encrypted and stored in IndexedDB.</p>
-              <p>This payment has not been transmitted or settled.</p>
+              <strong>Created locally</strong>
+              <p>Packet {result.packetId} is signed, encrypted, and stored in IndexedDB.</p>
+              <p>
+                Send it to the simulated mesh when connected; settlement occurs only after bridge
+                ingestion.
+              </p>
+              <button
+                type="button"
+                disabled={!online || !registrationVerified || sendingPacketId === result.packetId}
+                onClick={() => void sendPacketToMesh(result)}
+              >
+                {sendingPacketId === result.packetId
+                  ? 'Sending to mesh...'
+                  : 'Send encrypted packet to mesh'}
+              </button>
             </div>
           )}
         </section>
@@ -626,7 +629,11 @@ export default function App() {
                   <dt>Status</dt>
                   <dd>{selectedPacket.status}</dd>
                   <dt>Lifecycle</dt>
-                  <dd>Locally queued; mesh transmission not started</dd>
+                  <dd>
+                    {meshState.packets.some((packet) => packet.packetId === selectedPacket.packetId)
+                      ? 'Transmitted to the simulated mesh'
+                      : 'Locally queued; mesh transmission not started'}
+                  </dd>
                   <dt>TTL</dt>
                   <dd>{selectedPacket.ttlRemaining}</dd>
                   <dt>Expires</dt>
@@ -634,6 +641,20 @@ export default function App() {
                   <dt>Envelope fingerprint</dt>
                   <dd className="fingerprint">{selectedPacket.envelopeFingerprint.value}</dd>
                 </dl>
+                <button
+                  type="button"
+                  disabled={
+                    !online ||
+                    !registrationVerified ||
+                    sendingPacketId === selectedPacket.packetId ||
+                    meshState.packets.some((packet) => packet.packetId === selectedPacket.packetId)
+                  }
+                  onClick={() => void sendPacketToMesh(selectedPacket)}
+                >
+                  {sendingPacketId === selectedPacket.packetId
+                    ? 'Sending to mesh...'
+                    : 'Send encrypted packet to mesh'}
+                </button>
                 <button
                   type="button"
                   className="danger"
@@ -667,6 +688,14 @@ export default function App() {
             }
           >
             Refresh mesh
+          </button>
+          <button
+            type="button"
+            className="danger"
+            disabled={meshBusy || !online}
+            onClick={() => void resetMeshSimulation()}
+          >
+            Reset simulation
           </button>
         </div>
         {!online && <p className="error">Mesh controls require a network connection.</p>}
@@ -827,62 +856,44 @@ export default function App() {
           </section>
 
           <section>
-            <h3>Collect at bridge</h3>
-            <label>
-              Bridge device
-              <select
-                value={bridgeDeviceId}
-                onChange={(event) => setBridgeDeviceId(event.target.value)}
-              >
-                <option value="">Select a bridge</option>
-                {bridges.map((device) => (
-                  <option key={device.deviceId} value={device.deviceId}>
-                    {device.deviceId}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <h3>Bridge upload and settlement</h3>
+            <p className="config-status">
+              Flush collects packets held by available bridge devices, authenticates the simulated
+              bridge identity, verifies each signed instruction, and settles eligible payments in a
+              MongoDB transaction.
+            </p>
             <button
               type="button"
-              disabled={meshBusy || !online || !bridgeDeviceId}
-              onClick={() => void collectBridgePackets()}
+              disabled={meshBusy || !online}
+              onClick={() => void flushBridgePackets()}
             >
-              Collect held packets
+              {meshBusy ? 'Flushing bridges...' : 'Flush bridges'}
             </button>
-            {collectedPackets.length > 0 && (
-              <>
-                <p className="config-status">
-                  Collected packet references:{' '}
-                  {collectedPackets.map((packet) => packet.packetId).join(', ')}
-                </p>
-                <button
-                  type="button"
-                  disabled={bridgeUploadBusy || !online}
-                  onClick={() => void uploadCollectedPackets()}
-                >
-                  {bridgeUploadBusy ? 'Uploading...' : 'Upload collected packets'}
-                </button>
-              </>
-            )}
             {phase7Error && <p className="error">{phase7Error}</p>}
-            {bridgeUpload && (
+            {bridgeUploads.length > 0 && (
               <div role="status" className="config-status">
-                <p>
-                  Upload <strong>{bridgeUpload.uploadId}</strong>: {bridgeUpload.status}
-                </p>
-                <ul className="mesh-list">
-                  {bridgeUpload.packetResults.map((result) => (
-                    <li key={result.packetId}>
-                      {result.packetId}: {result.status}
-                      {result.failureCode ? ` · ${result.failureCode}` : ''}
-                      {result.transactionId ? ` · transaction ${result.transactionId}` : ''}
-                    </li>
-                  ))}
-                </ul>
+                {bridgeUploads.map((upload) => (
+                  <div key={upload.uploadId}>
+                    <p>
+                      Bridge upload <strong>{upload.uploadId}</strong>: {upload.status}
+                    </p>
+                    <ul className="mesh-list">
+                      {upload.packetResults.map((packetResult) => (
+                        <li key={packetResult.packetId}>
+                          {packetResult.packetId}: {packetResult.status}
+                          {packetResult.failureCode ? ` · ${packetResult.failureCode}` : ''}
+                          {packetResult.transactionId
+                            ? ` · transaction ${packetResult.transactionId}`
+                            : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
                 <button
                   type="button"
                   className="secondary"
-                  onClick={() => void refreshPhase7Status(bridgeUpload.uploadId)}
+                  onClick={() => void refreshPhase7Status()}
                 >
                   Refresh processing and ledger
                 </button>
@@ -941,8 +952,8 @@ export default function App() {
           <ul className="mesh-list">
             {accounts.map((account) => (
               <li key={account.accountId}>
-                <strong>{account.accountId}</strong> · {account.status} · {account.currency}{' '}
-                {account.balanceMinor} minor units
+                <strong>{account.displayName}</strong> · {account.vpa} · {account.status} ·{' '}
+                {account.currency} {(account.balanceMinor / 100).toFixed(2)}
               </li>
             ))}
           </ul>
@@ -954,7 +965,12 @@ export default function App() {
               {transactions.map((transaction) => (
                 <li key={transaction.transactionId}>
                   <strong>{transaction.transactionId}</strong> · {transaction.status} ·{' '}
-                  {transaction.amountMinor} {transaction.currency}
+                  {accounts.find((account) => account.accountId === transaction.senderAccountId)
+                    ?.vpa ?? transaction.senderAccountId}{' '}
+                  →{' '}
+                  {accounts.find((account) => account.accountId === transaction.recipientAccountId)
+                    ?.vpa ?? transaction.recipientAccountId}{' '}
+                  · {(transaction.amountMinor / 100).toFixed(2)} {transaction.currency}
                   {transaction.failureCode ? ` · ${transaction.failureCode}` : ''}
                 </li>
               ))}

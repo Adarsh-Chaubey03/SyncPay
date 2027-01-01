@@ -62,7 +62,6 @@ describe('mesh simulation routes', () => {
       .expect(404);
   });
 
-
   it('protects account and transaction visibility with bridge authentication', async () => {
     const { app } = createTestApp();
     await request(app).get('/api/accounts').expect(401);

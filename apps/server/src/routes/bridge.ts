@@ -80,10 +80,12 @@ export function createBridgeRouter(env: ServerEnvironment, service: BridgeIngest
         return;
       }
 
-      const uploadId = parsed.uploadId ?? stableUploadId(
-        bridgeDeviceId,
-        parsed.packets.map((packet) => packet.packetId),
-      );
+      const uploadId =
+        parsed.uploadId ??
+        stableUploadId(
+          bridgeDeviceId,
+          parsed.packets.map((packet) => packet.packetId),
+        );
       const result = await service.submit(
         bridgeDeviceId,
         device._id.toString(),

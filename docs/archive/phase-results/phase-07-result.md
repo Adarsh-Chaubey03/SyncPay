@@ -120,7 +120,6 @@ No push or CI run was performed.
 - `3fba0cc` — React dashboard bridge workflow
 - `6d477ee` — Phase 7 design and execution documentation
 
-
 ## 13. Phase 7 remediation
 
 The remediation corrects the primary ingestion route registration so both `POST /api/bridge/ingest` and the compatibility `POST /api/bridge/uploads` are registered at application construction time. The dashboard's account and transaction visibility endpoints now require the same development bridge authentication as upload-status access.

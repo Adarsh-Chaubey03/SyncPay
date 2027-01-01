@@ -9,7 +9,7 @@ const validateDocument = [
 ].join('\n');
 
 describe('OpenAPI contract', () => {
-  it('parses, validates, and exposes the required routes', () => {
+  it('documents implemented routes without advertising planned-only endpoints', () => {
     const output = execFileSync(
       process.execPath,
       ['--input-type=module', '-e', validateDocument, openApiPath],
@@ -20,8 +20,8 @@ describe('OpenAPI contract', () => {
     expect(version).toBe('3.1.0');
     expect(paths).toEqual(
       expect.arrayContaining([
-        '/api/auth/sessions',
-        '/api/users',
+        '/api/crypto/rsa-public-key',
+        '/api/payments/process',
         '/api/devices/register',
         '/api/mesh/devices',
         '/api/mesh/devices/{deviceId}',
@@ -30,13 +30,23 @@ describe('OpenAPI contract', () => {
         '/api/mesh/gossip-rounds',
         '/api/mesh/state',
         '/api/mesh/bridges/{deviceId}/collect',
+        '/api/demo/send',
+        '/api/mesh/flush',
+        '/api/mesh/reset',
         '/api/accounts',
-        '/api/payments',
         '/api/transactions',
         '/api/bridge/ingest',
+        '/api/bridge/uploads',
+        '/api/bridge/uploads/{uploadId}',
+        '/api/status/instructions/{instructionId}',
+        '/api/status/packets/{packetId}',
+        '/health',
         '/health/live',
         '/health/ready',
       ]),
+    );
+    expect(paths).not.toEqual(
+      expect.arrayContaining(['/api/auth/sessions', '/api/users', '/api/payments']),
     );
   });
 });

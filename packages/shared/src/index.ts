@@ -26,6 +26,7 @@ export type LocalPaymentInstructionStatus =
 export type OfflineQueuedPacket = {
   packetId: string;
   instructionId: string;
+  signingDeviceId?: string;
   ciphertextHash: string;
   ciphertextHashVersion: 2;
   encryptedEnvelope: import('./contracts/crypto.js').EncryptedEnvelope;

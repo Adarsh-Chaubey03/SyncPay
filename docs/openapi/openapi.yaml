@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SyncPay API
-  version: 0.6.0
+  version: 0.7.0
   description: |
     SyncPay payment simulation API. Mesh controls are unauthenticated software
     simulation operations and are not production device or bridge authentication.
@@ -10,8 +10,6 @@ servers:
   - url: http://localhost:4000
     description: Local development contract
 tags:
-  - name: Authentication
-  - name: Users
   - name: Devices
   - name: Accounts
   - name: Payments
@@ -29,6 +27,18 @@ paths:
       responses:
         '200':
           description: Active RSA public key metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keyId, publicKeyPem, algorithm]
+                properties:
+                  keyId:
+                    type: string
+                  publicKeyPem:
+                    type: string
+                  algorithm:
+                    const: RSA-OAEP-256
   /api/payments/process:
     post:
       tags: [Payments]
@@ -45,6 +55,10 @@ paths:
       responses:
         '202':
           description: Instruction verified and persisted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessedPaymentResponse'
         '400':
           $ref: '#/components/responses/ValidationError'
         '409':
@@ -188,6 +202,8 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '404':
           $ref: '#/components/responses/NotFound'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -239,65 +255,13 @@ paths:
           $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/Unprocessable'
-  /api/auth/sessions:
-    post:
-      tags: [Authentication]
-      operationId: createSession
-      summary: Exchange a delegated identity assertion
-      description: Identity provider and assertion verification are not selected or implemented in Phase 3.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateSessionRequest'
-      responses:
-        '200':
-          description: Session contract response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SessionResponse'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-  /api/users:
-    post:
-      tags: [Users]
-      operationId: registerUser
-      summary: Register a user profile
-      description: Does not accept passwords, private keys, or authentication credentials.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RegisterUserRequest'
-      responses:
-        '201':
-          description: User profile registered
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserResponse'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '429':
-          $ref: '#/components/responses/RateLimited'
   /api/devices/register:
     post:
       tags: [Devices]
       operationId: registerDevice
-      summary: Register a device for the authenticated user
-      security:
-        - bearerAuth: []
+      summary: Register a demo device signing key
+      description: Development-only route; unavailable in production. Private keys remain on the device.
+      security: []
       requestBody:
         required: true
         content:
@@ -310,45 +274,92 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeviceResponse'
+                $ref: '#/components/schemas/DeviceRegistrationResponse'
         '400':
           $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
-  /api/devices/{deviceId}:
-    parameters:
-      - $ref: '#/components/parameters/DeviceId'
-    get:
-      tags: [Devices]
-      operationId: getDevice
-      summary: Read authorized device metadata
-      security:
-        - bearerAuth: []
+  /api/demo/send:
+    post:
+      tags: [Payments]
+      operationId: sendSignedPaymentToMesh
+      summary: Verify and inject a locally signed encrypted payment into the demo mesh
+      description: |
+        Development-only route. It accepts no plaintext payment instruction or PIN.
+        The server verifies the encrypted envelope, signature, nonce, and instruction
+        before persisting it and injecting its packet. Injection is not settlement.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DemoSendRequest'
       responses:
-        '200':
-          description: Device metadata
+        '202':
+          description: Verified packet injected into the simulated mesh
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeviceResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
+                $ref: '#/components/schemas/DemoSendResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '404':
           $ref: '#/components/responses/NotFound'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /api/mesh/flush:
+    post:
+      tags: [Mesh]
+      operationId: flushMeshPacketsToBridge
+      summary: Submit packets collected by available simulated bridges
+      description: Upload receipt triggers normal deferred validation and MongoDB settlement processing.
+      security: []
+      responses:
+        '200':
+          description: Bridge upload results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeshFlushResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/mesh/reset:
+    post:
+      tags: [Mesh]
+      operationId: resetMeshSimulation
+      summary: Reset simulated topology and active packet movement
+      description: Does not restore consumed TTL or alter terminal packet or ledger history.
+      security: []
+      responses:
+        '200':
+          description: Number of active packets reset
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [packetsReset]
+                properties:
+                  packetsReset:
+                    type: integer
+                    minimum: 0
   /api/accounts:
     get:
       tags: [Accounts]
       operationId: listAccounts
-      summary: List caller-authorized accounts
+      summary: List demo accounts and balances
+      description: Development-only endpoint requiring the configured demo bridge bearer token and bridge device ID.
       security:
-        - bearerAuth: []
+        - bridgeBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BridgeDeviceId'
       responses:
         '200':
-          description: Authorized account summaries
+          description: Demo account summaries
           content:
             application/json:
               schema:
@@ -361,9 +372,12 @@ paths:
     get:
       tags: [Accounts]
       operationId: getAccount
-      summary: Read an authorized account summary
+      summary: Read a demo account and balance
+      description: Development-only endpoint requiring the configured demo bridge bearer token and bridge device ID.
       security:
-        - bearerAuth: []
+        - bridgeBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BridgeDeviceId'
       responses:
         '200':
           description: Account summary
@@ -373,139 +387,65 @@ paths:
                 $ref: '#/components/schemas/AccountResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/payments:
-    post:
-      tags: [Payments]
-      operationId: createPaymentInstruction
-      summary: Submit a payment intent
-      description: |
-        Contract only. A successful response means intent acceptance/queueing,
-        not settlement. Callers must provide an idempotency key; backend replay
-        validation remains required when implemented.
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: true
-          schema:
-            type: string
-            pattern: '^[a-fA-F0-9]{64}$'
-          description: Stable SHA-256-format request identity; durable uniqueness is required.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreatePaymentInstructionRequest'
-      responses:
-        '202':
-          description: Intent accepted for later delivery; no settlement is implied
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaymentInstructionResponse'
-        '400':
-          $ref: '#/components/responses/ValidationError'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/Unprocessable'
-        '429':
-          $ref: '#/components/responses/RateLimited'
-  /api/payments/{instructionId}:
-    parameters:
-      - $ref: '#/components/parameters/InstructionId'
-    get:
-      tags: [Payments]
-      operationId: getPaymentInstruction
-      summary: Read payment intent status
-      description: Intent status is separate from transaction settlement status, which is queried as a transaction resource.
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          description: Intent and optional final transaction reference
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaymentInstructionResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/transactions:
     get:
       tags: [Transactions]
       operationId: listTransactions
-      summary: Read authorized transaction history
+      summary: List demo transaction history
+      description: Development-only endpoint requiring the configured demo bridge bearer token and bridge device ID. Returns at most 100 records.
       security:
-        - bearerAuth: []
+        - bridgeBearerAuth: []
       parameters:
-        - name: cursor
-          in: query
-          required: false
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 512
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 25
-        - name: accountId
-          in: query
-          required: false
-          schema:
-            type: string
-            minLength: 1
+        - $ref: '#/components/parameters/BridgeDeviceId'
       responses:
         '200':
-          description: Cursor-paginated authorized history
+          description: Recent transaction records
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TransactionPageResponse'
-        '400':
-          $ref: '#/components/responses/ValidationError'
+                $ref: '#/components/schemas/TransactionListResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-  /api/transactions/{transactionId}:
+  /api/status/instructions/{instructionId}:
     parameters:
-      - $ref: '#/components/parameters/TransactionId'
+      - $ref: '#/components/parameters/InstructionId'
     get:
-      tags: [Transactions]
-      operationId: getTransaction
-      summary: Read one authorized ledger outcome
-      security:
-        - bearerAuth: []
+      tags: [Payments]
+      operationId: getInstructionAndSettlementStatus
+      summary: Read payment instruction, packet, and settlement status
+      security: []
       responses:
         '200':
-          description: Final or pending transaction record
+          description: Instruction processing status
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TransactionResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
+                $ref: '#/components/schemas/InstructionStatusResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/status/packets/{packetId}:
+    parameters:
+      - name: packetId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    get:
+      tags: [Mesh]
+      operationId: getPersistedPacketStatus
+      summary: Read persisted packet transport status
+      security: []
+      responses:
+        '200':
+          description: Packet transport status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PacketStatusResponse'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/bridge/ingest:
@@ -519,6 +459,8 @@ paths:
         taken from bridge-scoped authentication, never trusted from the body.
       security:
         - bridgeBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BridgeDeviceId'
       requestBody:
         required: true
         content:
@@ -526,8 +468,14 @@ paths:
             schema:
               $ref: '#/components/schemas/BridgeUploadRequest'
       responses:
+        '200':
+          description: Duplicate upload; the recorded result is returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BridgeUploadResponse'
         '202':
-          description: Upload accepted for asynchronous processing
+          description: Upload received; packet processing and settlement results are recorded durably.
           content:
             application/json:
               schema:
@@ -548,6 +496,42 @@ paths:
                 $ref: '#/components/schemas/ApiFailure'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /api/bridge/uploads:
+    post:
+      tags: [Bridge]
+      operationId: uploadBridgePacketsAlias
+      summary: Submit packet envelopes to the bridge ingestion workflow
+      security:
+        - bridgeBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BridgeDeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BridgeUploadRequest'
+      responses:
+        '200':
+          description: The upload ID already exists and its recorded result is returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BridgeUploadResponse'
+        '202':
+          description: Upload received and durably recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BridgeUploadResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/bridge/uploads/{uploadId}:
     parameters:
       - $ref: '#/components/parameters/UploadId'
@@ -557,6 +541,8 @@ paths:
       summary: Read bridge upload processing status
       security:
         - bridgeBearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/BridgeDeviceId'
       responses:
         '200':
           description: Upload status; settlement remains a separate transaction resource
@@ -583,6 +569,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
+  /health:
+    get:
+      tags: [Health]
+      operationId: serviceHealth
+      summary: Report service and shared-package version
+      security: []
+      responses:
+        '200':
+          description: Service is responding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
   /health/ready:
     get:
       tags: [Health]
@@ -602,19 +601,14 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ApiFailure'
+                $ref: '#/components/schemas/HealthResponse'
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: opaque
-      description: Planned user access token; issuer and token lifecycle are not selected.
     bridgeBearerAuth:
       type: http
       scheme: bearer
       bearerFormat: opaque
-      description: Planned bridge-scoped bearer credential; bridge authorization is not implemented.
+      description: Development-only token; bridge identity is additionally supplied in X-SyncPay-Bridge-Device-Id.
   parameters:
     DeviceId:
       name: deviceId
@@ -651,6 +645,14 @@ components:
     UploadId:
       name: uploadId
       in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    BridgeDeviceId:
+      name: X-SyncPay-Bridge-Device-Id
+      in: header
       required: true
       schema:
         type: string
@@ -742,84 +744,6 @@ components:
           $ref: '#/components/schemas/ApiErrorBody'
         meta:
           $ref: '#/components/schemas/ApiMetadata'
-    CreateSessionRequest:
-      type: object
-      additionalProperties: false
-      required: [assertion]
-      properties:
-        assertion:
-          type: string
-          minLength: 1
-          maxLength: 8192
-          description: Opaque delegated identity proof; never stored as a password or credential.
-    Session:
-      type: object
-      required: [accessToken, tokenType, expiresAt]
-      properties:
-        accessToken:
-          type: string
-          minLength: 1
-        tokenType:
-          const: Bearer
-        expiresAt:
-          type: string
-          format: date-time
-    SessionResponse:
-      type: object
-      required: [ok, data, meta]
-      properties:
-        ok:
-          const: true
-        data:
-          $ref: '#/components/schemas/Session'
-        meta:
-          $ref: '#/components/schemas/ApiMetadata'
-    RegisterUserRequest:
-      type: object
-      additionalProperties: false
-      required: [displayName]
-      properties:
-        displayName:
-          type: string
-          minLength: 1
-          maxLength: 100
-        email:
-          type: string
-          format: email
-          maxLength: 254
-    User:
-      type: object
-      required: [userId, displayName, status, createdAt, updatedAt]
-      properties:
-        userId:
-          type: string
-          minLength: 1
-        displayName:
-          type: string
-          minLength: 1
-          maxLength: 100
-        email:
-          type: string
-          format: email
-        status:
-          type: string
-          enum: [ACTIVE, SUSPENDED]
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-    UserResponse:
-      type: object
-      required: [ok, data, meta]
-      properties:
-        ok:
-          const: true
-        data:
-          $ref: '#/components/schemas/User'
-        meta:
-          $ref: '#/components/schemas/ApiMetadata'
     RegisterDeviceRequest:
       type: object
       additionalProperties: false
@@ -832,6 +756,8 @@ components:
         ownerUserId:
           type: string
           minLength: 1
+        bridgeEnabled:
+          type: boolean
         publicKeyPem:
           type: string
           minLength: 1
@@ -852,6 +778,52 @@ components:
         ciphertextHash:
           type: string
           pattern: '^[a-fA-F0-9]{64}$'
+    ProcessedPaymentResponse:
+      type: object
+      required: [instructionId, status, envelopeFingerprint]
+      properties:
+        instructionId:
+          type: string
+        status:
+          const: ENCRYPTED
+        envelopeFingerprint:
+          $ref: '#/components/schemas/EnvelopeFingerprint'
+    DemoSendRequest:
+      type: object
+      additionalProperties: false
+      required: [sourceDeviceId, encryptedEnvelope, envelopeFingerprint, ciphertextHash]
+      properties:
+        sourceDeviceId:
+          type: string
+          minLength: 1
+          maxLength: 128
+        ttlRemaining:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 10
+        encryptedEnvelope:
+          $ref: '#/components/schemas/EncryptedEnvelope'
+        envelopeFingerprint:
+          $ref: '#/components/schemas/EnvelopeFingerprint'
+        ciphertextHash:
+          type: string
+          pattern: '^[a-fA-F0-9]{64}$'
+    DemoSendResponse:
+      type: object
+      required: [packetId, instructionId, status, sourceDeviceId, ttlRemaining]
+      properties:
+        packetId:
+          type: string
+        instructionId:
+          type: string
+        status:
+          $ref: '#/components/schemas/MeshPacketStatus'
+        sourceDeviceId:
+          type: string
+        ttlRemaining:
+          type: integer
+          minimum: 0
     RegisterSimulatedDeviceRequest:
       type: object
       additionalProperties: false
@@ -1058,6 +1030,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MeshForwardingOutcome'
+    MeshFlushResponse:
+      type: object
+      required: [uploads]
+      properties:
+        uploads:
+          type: array
+          items:
+            $ref: '#/components/schemas/BridgeUpload'
     MeshPacketStatus:
       type: string
       enum:
@@ -1173,35 +1153,9 @@ components:
         value:
           type: string
           pattern: '^[a-fA-F0-9]{64}$'
-        bridgeEnabled:
-          type: boolean
-        publicKeyMetadata:
-          $ref: '#/components/schemas/PublicKeyMetadataInput'
-    PublicKeyMetadataInput:
+    DeviceRegistrationResponse:
       type: object
-      additionalProperties: false
-      required: [algorithm, fingerprint]
-      properties:
-        algorithm:
-          const: Ed25519
-        fingerprint:
-          type: string
-          pattern: '^[a-fA-F0-9]{64}$'
-    PublicKeyMetadata:
-      type: object
-      required: [algorithm, fingerprint, registeredAt]
-      properties:
-        algorithm:
-          const: Ed25519
-        fingerprint:
-          type: string
-          pattern: '^[a-fA-F0-9]{64}$'
-        registeredAt:
-          type: string
-          format: date-time
-    Device:
-      type: object
-      required: [deviceId, ownerUserId, status, bridgeEnabled, createdAt, updatedAt]
+      required: [deviceId, ownerUserId, status, bridgeEnabled]
       properties:
         deviceId:
           type: string
@@ -1213,33 +1167,30 @@ components:
         bridgeEnabled:
           type: boolean
         publicKeyMetadata:
-          $ref: '#/components/schemas/PublicKeyMetadata'
-        lastSeenAt:
-          type: string
-          format: date-time
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-    DeviceResponse:
-      type: object
-      required: [ok, data, meta]
-      properties:
-        ok:
-          const: true
-        data:
-          $ref: '#/components/schemas/Device'
-        meta:
-          $ref: '#/components/schemas/ApiMetadata'
+          type: object
+          required: [algorithm, keyId, fingerprint, registeredAt]
+          properties:
+            algorithm:
+              const: Ed25519
+            keyId:
+              type: string
+            fingerprint:
+              type: string
+              pattern: '^[a-fA-F0-9]{64}$'
+            registeredAt:
+              type: string
+              format: date-time
     Account:
       type: object
-      required: [accountId, ownerUserId, currency, balanceMinor, status, createdAt, updatedAt]
+      required: [accountId, ownerUserId, currency, balanceMinor, status]
       properties:
         accountId:
           type: string
         ownerUserId:
+          type: string
+        vpa:
+          type: string
+        displayName:
           type: string
         currency:
           $ref: '#/components/schemas/CurrencyCode'
@@ -1287,97 +1238,6 @@ components:
     CurrencyCode:
       type: string
       pattern: '^[A-Z]{3}$'
-    CreatePaymentInstructionRequest:
-      type: object
-      additionalProperties: false
-      required:
-        [
-          instructionId,
-          senderAccountId,
-          recipientAccountId,
-          amountMinor,
-          currency,
-          nonce,
-          expiresAt,
-        ]
-      properties:
-        instructionId:
-          type: string
-          minLength: 1
-          maxLength: 128
-        senderAccountId:
-          type: string
-          minLength: 1
-          maxLength: 128
-        recipientAccountId:
-          type: string
-          minLength: 1
-          maxLength: 128
-        amountMinor:
-          type: integer
-          minimum: 1
-          maximum: 9007199254740991
-        currency:
-          $ref: '#/components/schemas/CurrencyCode'
-        nonce:
-          type: string
-          minLength: 16
-          maxLength: 128
-        expiresAt:
-          type: string
-          format: date-time
-    PaymentInstruction:
-      type: object
-      required:
-        [
-          instructionId,
-          senderAccountId,
-          recipientAccountId,
-          amountMinor,
-          currency,
-          nonce,
-          status,
-          expiresAt,
-          createdAt,
-          updatedAt,
-        ]
-      properties:
-        instructionId:
-          type: string
-        senderAccountId:
-          type: string
-        recipientAccountId:
-          type: string
-        amountMinor:
-          type: integer
-          minimum: 1
-          maximum: 9007199254740991
-        currency:
-          $ref: '#/components/schemas/CurrencyCode'
-        nonce:
-          type: string
-        status:
-          type: string
-          enum: [CREATED, SIGNED, ENCRYPTED, QUEUED, DISCARDED]
-        expiresAt:
-          type: string
-          format: date-time
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-    PaymentInstructionResponse:
-      type: object
-      required: [ok, data, meta]
-      properties:
-        ok:
-          const: true
-        data:
-          $ref: '#/components/schemas/PaymentInstruction'
-        meta:
-          $ref: '#/components/schemas/ApiMetadata'
     Transaction:
       type: object
       required:
@@ -1386,6 +1246,7 @@ components:
           instructionId,
           senderAccountId,
           recipientAccountId,
+          bridgeUploadId,
           amountMinor,
           currency,
           ciphertextHash,
@@ -1400,6 +1261,8 @@ components:
         senderAccountId:
           type: string
         recipientAccountId:
+          type: string
+        bridgeUploadId:
           type: string
         amountMinor:
           type: integer
@@ -1454,10 +1317,27 @@ components:
           $ref: '#/components/schemas/Transaction'
         meta:
           $ref: '#/components/schemas/ApiMetadata'
+    TransactionListResponse:
+      type: object
+      required: [ok, data, meta]
+      properties:
+        ok:
+          const: true
+        data:
+          type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              maxItems: 100
+              items:
+                $ref: '#/components/schemas/Transaction'
+        meta:
+          $ref: '#/components/schemas/ApiMetadata'
     BridgePacketUploadItem:
       type: object
       additionalProperties: false
-      required: [packetId, instructionId, ciphertextHash, ciphertext, hopCount, ttlRemaining]
+      required: [packetId, instructionId, ciphertextHash, encryptedEnvelope, envelopeFingerprint]
       properties:
         packetId:
           type: string
@@ -1470,20 +1350,10 @@ components:
         ciphertextHash:
           type: string
           pattern: '^[a-fA-F0-9]{64}$'
-        ciphertext:
-          type: string
-          contentEncoding: base64
-          minLength: 1
-          maxLength: 1048576
-          description: Opaque encrypted envelope; the API contract does not define crypto operations.
-        hopCount:
-          type: integer
-          minimum: 0
-          maximum: 9007199254740991
-        ttlRemaining:
-          type: integer
-          minimum: 0
-          maximum: 9007199254740991
+        encryptedEnvelope:
+          $ref: '#/components/schemas/EncryptedEnvelope'
+        envelopeFingerprint:
+          $ref: '#/components/schemas/EnvelopeFingerprint'
     BridgeUploadRequest:
       type: object
       additionalProperties: false
@@ -1518,6 +1388,25 @@ components:
           format: date-time
         failureCode:
           type: string
+        packetResults:
+          type: array
+          items:
+            $ref: '#/components/schemas/BridgePacketUploadResult'
+    BridgePacketUploadResult:
+      type: object
+      required: [packetId, instructionId, status]
+      properties:
+        packetId:
+          type: string
+        instructionId:
+          type: string
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, REJECTED, DUPLICATE, RETRYABLE]
+        failureCode:
+          type: string
+        transactionId:
+          type: string
     BridgeUploadResponse:
       type: object
       required: [ok, data, meta]
@@ -1528,23 +1417,61 @@ components:
           $ref: '#/components/schemas/BridgeUpload'
         meta:
           $ref: '#/components/schemas/ApiMetadata'
-    Health:
+    InstructionStatusResponse:
       type: object
-      required: [status, checkedAt]
+      required: [instructionId]
       properties:
-        status:
+        instructionId:
           type: string
-          const: ok
-        checkedAt:
+        packetStatus:
+          $ref: '#/components/schemas/MeshPacketStatus'
+        transactionStatus:
+          type: string
+          enum: [SETTLED, REJECTED, PENDING]
+        transactionId:
+          type: string
+        failureCode:
+          type: string
+        settledAt:
+          type: string
+          format: date-time
+        rejectedAt:
+          type: string
+          format: date-time
+    PacketStatusResponse:
+      type: object
+      required:
+        [packetId, instructionId, status, hopCount, ttlRemaining, expiresAt, createdAt, updatedAt]
+      properties:
+        packetId:
+          type: string
+        instructionId:
+          type: string
+        status:
+          $ref: '#/components/schemas/MeshPacketStatus'
+        hopCount:
+          type: integer
+          minimum: 0
+        ttlRemaining:
+          type: integer
+          minimum: 0
+        expiresAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
           type: string
           format: date-time
     HealthResponse:
       type: object
-      required: [ok, data, meta]
+      required: [status]
       properties:
-        ok:
-          const: true
-        data:
-          $ref: '#/components/schemas/Health'
-        meta:
-          $ref: '#/components/schemas/ApiMetadata'
+        status:
+          type: string
+          enum: [ok, ready, not-ready]
+        service:
+          type: string
+        sharedPackage:
+          type: string

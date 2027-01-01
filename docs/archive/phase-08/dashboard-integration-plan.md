@@ -83,18 +83,18 @@ async function handleManualSync(): Promise<void> {
 
   setSyncing(true);
   setSyncError('');
-  
+
   try {
     const result = await syncService.synchronize();
     setLastSyncResult(result);
-    
+
     // Refresh queue to show updated sync status
     await refreshQueue();
-    
+
     // Refresh sync stats
     const stats = await syncService.getSyncStatistics();
     setSyncStats(stats);
-    
+
     if (result.synchronized > 0) {
       // Optionally refresh mesh state to see injected packets
       await refreshMeshState();
@@ -135,7 +135,7 @@ useEffect(() => {
       console.warn('Failed to update sync stats:', error);
     }
   }
-  
+
   void updateSyncStats();
   const timer = setInterval(() => void updateSyncStats(), 5000);
   return () => clearInterval(timer);
@@ -150,7 +150,7 @@ useEffect(() => {
 {/* Phase 8: Synchronization Panel */}
 <section className="section">
   <h2>Packet Synchronization</h2>
-  
+
   <div className="sync-status">
     <div className="stat">
       <span className="label">Total:</span>
@@ -173,7 +173,7 @@ useEffect(() => {
       <span className="value failed">{syncStats.failed}</span>
     </div>
   </div>
-  
+
   <button
     onClick={() => void handleManualSync()}
     disabled={syncing || !online || !config.deviceId || !registrationVerified}
@@ -181,11 +181,11 @@ useEffect(() => {
   >
     {syncing ? 'Synchronizing...' : 'Sync Now'}
   </button>
-  
+
   {syncError && (
     <div className="error">{syncError}</div>
   )}
-  
+
   {lastSyncResult && (
     <div className="sync-result">
       <p>Last sync: {lastSyncResult.synchronized} synchronized, {lastSyncResult.failed} failed, {lastSyncResult.skipped} skipped</p>
@@ -252,21 +252,21 @@ async function queryInstructionStatus(instructionId: string): Promise<void> {
   try {
     const baseUrl = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? '';
     const response = await fetch(`${baseUrl}/api/status/instructions/${instructionId}`);
-    
+
     if (!response.ok) {
       throw new Error(`Status query failed: ${response.status}`);
     }
-    
+
     const status = await response.json();
     console.log('Instruction status:', status);
-    
+
     // TODO: Display status in UI
     // Could add modal or status panel showing:
     // - Packet status
     // - Transaction status
     // - Settlement outcome
     // - Failure reason if rejected
-    
+
   } catch (error) {
     console.error('Failed to query status:', error);
   }

@@ -1,9 +1,10 @@
 import { createPublicKey } from 'node:crypto';
 import mongoose from 'mongoose';
-import type {
-  EncryptedEnvelope,
-  EnvelopeFingerprint,
-  SignedPaymentInstruction,
+import {
+  DEFAULT_MESH_TTL,
+  type EncryptedEnvelope,
+  type EnvelopeFingerprint,
+  type SignedPaymentInstruction,
 } from '@syncpay/shared';
 import { AccountModel } from '../models/account.model.js';
 import { DeviceModel } from '../models/device.model.js';
@@ -33,7 +34,12 @@ export class PaymentInstructionProcessor {
     envelope: EncryptedEnvelope,
     fingerprint: EnvelopeFingerprint,
     expectedCiphertextHash: string,
+    ttlRemaining = DEFAULT_MESH_TTL,
+    expectedSigningDeviceId?: string,
   ): Promise<VerifiedPaymentInstruction> {
+    if (!Number.isSafeInteger(ttlRemaining) || ttlRemaining < 1 || ttlRemaining > 10) {
+      throw new Error('INVALID_MESH_TTL');
+    }
     validateEnvelope(envelope);
     if (fingerprint.algorithm !== 'SHA-256') throw new Error('UNSUPPORTED_FINGERPRINT_ALGORITHM');
     if (!/^[a-fA-F0-9]{64}$/.test(fingerprint.value)) throw new Error('INVALID_FINGERPRINT');
@@ -88,6 +94,12 @@ export class PaymentInstructionProcessor {
     const signature = Buffer.from(instruction.signatureBase64, 'base64');
     if (!verifyCanonicalInstruction(instruction, signature, edPublicKey)) {
       throw new Error('INVALID_SIGNATURE');
+    }
+    if (
+      expectedSigningDeviceId !== undefined &&
+      instruction.signingDeviceId !== expectedSigningDeviceId
+    ) {
+      throw new Error('SIGNING_DEVICE_SOURCE_MISMATCH');
     }
     if (senderAccount.accountId === recipientAccount.accountId) throw new Error('SELF_TRANSFER');
 
@@ -151,7 +163,7 @@ export class PaymentInstructionProcessor {
             encryptedEnvelope: envelope,
             envelopeFingerprint: fingerprint,
             hopCount: 0,
-            ttlRemaining: 3,
+            ttlRemaining,
             status: 'INJECTED',
           });
           await packet.save({ session });

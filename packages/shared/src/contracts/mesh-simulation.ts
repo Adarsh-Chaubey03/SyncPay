@@ -4,6 +4,8 @@ import type { MeshPacketStatus } from './mesh-packet.js';
 export type SimulatedDeviceRole = 'SENDER' | 'RELAY' | 'BRIDGE';
 export type SimulatedDeviceAvailability = 'AVAILABLE' | 'UNAVAILABLE';
 
+export const DEFAULT_MESH_TTL = 10;
+
 export type RegisterSimulatedDeviceRequest = {
   deviceId: string;
   role: SimulatedDeviceRole;
