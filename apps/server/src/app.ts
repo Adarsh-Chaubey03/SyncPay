@@ -31,7 +31,6 @@ export function createApp(
   app.use(express.json({ limit: '1mb' }));
   app.use(healthRouter);
   app.use(createCryptoRouter(rsaKeys, env));
-  app.use('/api/status', createStatusRoutes());
   if (env.NODE_ENV !== 'production') {
     const bridgeAuth = createBridgeAuth(env);
     app.use(createMeshRouter(meshSimulation));

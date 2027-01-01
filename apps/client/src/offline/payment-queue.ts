@@ -8,7 +8,7 @@ import { computeCiphertextHash } from '../crypto/payment-crypto.js';
 import { assertLocalPacketTransition, assertLocalPaymentTransition } from './payment-lifecycle.js';
 
 const DATABASE_NAME = 'syncpay-offline-payment-queue';
-const DATABASE_VERSION = 4;
+const DATABASE_VERSION = 4; // Version 4 removes the obsolete sync-status index
 const PACKETS_STORE = 'queuedPackets';
 const PAYMENTS_STORE = 'paymentLifecycle';
 const CONFIG_STORE = 'offlineConfig';
@@ -76,7 +76,10 @@ async function openDatabase(): Promise<IDBDatabase> {
       if (!packets.indexNames.contains('createdAt')) {
         packets.createIndex('createdAt', 'createdAt', { unique: false });
       }
-      if (packets.indexNames.contains('syncStatus')) packets.deleteIndex('syncStatus');
+      // Remove the Phase 8 sync-only index when upgrading existing local databases.
+      if (packets.indexNames.contains('syncStatus')) {
+        packets.deleteIndex('syncStatus');
+      }
       if (!database.objectStoreNames.contains(PAYMENTS_STORE)) {
         database.createObjectStore(PAYMENTS_STORE, { keyPath: 'instructionId' });
       }
