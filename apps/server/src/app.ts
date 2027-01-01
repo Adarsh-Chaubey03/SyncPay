@@ -8,7 +8,6 @@ import { loadEnvironment } from './config/env.js';
 import { loadRsaKeyManager } from './crypto/rsa-key-manager.js';
 import { createCryptoRouter } from './routes/crypto.js';
 import { createMeshRouter } from './routes/mesh.js';
-import { createStatusRoutes } from './routes/status.js';
 import { MeshSimulationService } from './services/mesh-simulation-service.js';
 import { BridgeIngestionService } from './services/bridge-ingestion-service.js';
 import { RedisCoordinator } from './services/redis-coordinator.js';
