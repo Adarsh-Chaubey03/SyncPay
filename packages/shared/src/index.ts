@@ -23,6 +23,8 @@ export type LocalPacketStatus =
 export type LocalPaymentInstructionStatus =
   'CREATED' | 'SIGNED' | 'ENCRYPTED' | 'QUEUED' | 'DISCARDED';
 
+export type SyncStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED';
+
 export type OfflineQueuedPacket = {
   packetId: string;
   instructionId: string;
@@ -33,6 +35,10 @@ export type OfflineQueuedPacket = {
   hopCount: number;
   ttlRemaining: number;
   status: LocalPacketStatus;
+  syncStatus?: SyncStatus;
+  syncAttempts?: number;
+  lastSyncAttempt?: string;
+  lastSyncError?: string;
   createdAt: string;
   updatedAt: string;
   expiresAt: string;
