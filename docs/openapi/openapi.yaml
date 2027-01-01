@@ -408,46 +408,6 @@ paths:
                 $ref: '#/components/schemas/TransactionListResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
-  /api/status/instructions/{instructionId}:
-    parameters:
-      - $ref: '#/components/parameters/InstructionId'
-    get:
-      tags: [Payments]
-      operationId: getInstructionAndSettlementStatus
-      summary: Read payment instruction, packet, and settlement status
-      security: []
-      responses:
-        '200':
-          description: Instruction processing status
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/InstructionStatusResponse'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/status/packets/{packetId}:
-    parameters:
-      - name: packetId
-        in: path
-        required: true
-        schema:
-          type: string
-          minLength: 1
-          maxLength: 128
-    get:
-      tags: [Mesh]
-      operationId: getPersistedPacketStatus
-      summary: Read persisted packet transport status
-      security: []
-      responses:
-        '200':
-          description: Packet transport status
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PacketStatusResponse'
-        '404':
-          $ref: '#/components/responses/NotFound'
   /api/bridge/ingest:
     post:
       tags: [Bridge]
@@ -620,14 +580,6 @@ components:
         maxLength: 128
     AccountId:
       name: accountId
-      in: path
-      required: true
-      schema:
-        type: string
-        minLength: 1
-        maxLength: 128
-    InstructionId:
-      name: instructionId
       in: path
       required: true
       schema:
@@ -1417,53 +1369,6 @@ components:
           $ref: '#/components/schemas/BridgeUpload'
         meta:
           $ref: '#/components/schemas/ApiMetadata'
-    InstructionStatusResponse:
-      type: object
-      required: [instructionId]
-      properties:
-        instructionId:
-          type: string
-        packetStatus:
-          $ref: '#/components/schemas/MeshPacketStatus'
-        transactionStatus:
-          type: string
-          enum: [SETTLED, REJECTED, PENDING]
-        transactionId:
-          type: string
-        failureCode:
-          type: string
-        settledAt:
-          type: string
-          format: date-time
-        rejectedAt:
-          type: string
-          format: date-time
-    PacketStatusResponse:
-      type: object
-      required:
-        [packetId, instructionId, status, hopCount, ttlRemaining, expiresAt, createdAt, updatedAt]
-      properties:
-        packetId:
-          type: string
-        instructionId:
-          type: string
-        status:
-          $ref: '#/components/schemas/MeshPacketStatus'
-        hopCount:
-          type: integer
-          minimum: 0
-        ttlRemaining:
-          type: integer
-          minimum: 0
-        expiresAt:
-          type: string
-          format: date-time
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
     HealthResponse:
       type: object
       required: [status]

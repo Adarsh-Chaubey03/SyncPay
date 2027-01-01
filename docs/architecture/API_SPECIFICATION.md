@@ -30,5 +30,7 @@ credential, not a secret. These endpoints are not mounted in production.
 
 User authentication, production device registration, bridge provisioning, and
 UPI/NPCI or real-money processing are not implemented. The public-key endpoint,
-cryptographic payment validation endpoint, status routes, and health routes do
-not claim those capabilities.
+cryptographic payment validation endpoint, and health routes do not claim those
+capabilities. Payment and packet outcomes are visible
+through bridge upload results, mesh state, and transaction history; dedicated
+status endpoints are not currently implemented.
