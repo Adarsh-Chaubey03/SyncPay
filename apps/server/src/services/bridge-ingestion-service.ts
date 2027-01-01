@@ -60,8 +60,9 @@ export class BridgeIngestionService {
   private readonly processor: PaymentInstructionProcessor;
 
   constructor(private readonly dependencies: BridgeIngestionDependencies) {
-    this.processor = dependencies.processor as PaymentInstructionProcessor
-      ?? new PaymentInstructionProcessor(dependencies.rsaKeys);
+    this.processor =
+      (dependencies.processor as PaymentInstructionProcessor) ??
+      new PaymentInstructionProcessor(dependencies.rsaKeys);
   }
 
   async submit(
@@ -210,7 +211,7 @@ export class BridgeIngestionService {
           expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
         },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).exec();
     if (idempotencyDoc?.status === 'COMPLETED') {
       const transaction = idempotencyDoc.transactionId
@@ -219,9 +220,10 @@ export class BridgeIngestionService {
       return {
         packetId: packet.packetId,
         instructionId: packet.instructionId,
-        status: transaction?.status === 'REJECTED' || idempotencyDoc.lastErrorCode
-          ? 'REJECTED'
-          : 'DUPLICATE',
+        status:
+          transaction?.status === 'REJECTED' || idempotencyDoc.lastErrorCode
+            ? 'REJECTED'
+            : 'DUPLICATE',
         failureCode: transaction?.failureCode ?? idempotencyDoc.lastErrorCode ?? undefined,
         transactionId: transaction?.transactionId,
       };
@@ -243,11 +245,7 @@ export class BridgeIngestionService {
         );
       } catch (error) {
         if (error instanceof Error && PERMANENT_CODES.has(error.message)) {
-          await this.createRejectedOrRecordedOutcome(
-            packet,
-            packet.ciphertextHash,
-            error.message,
-          );
+          await this.createRejectedOrRecordedOutcome(packet, packet.ciphertextHash, error.message);
           return {
             packetId: packet.packetId,
             instructionId: packet.instructionId,

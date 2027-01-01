@@ -1,33 +1,34 @@
 # SyncPay API Specification
 
-The normative contract is [OpenAPI 3.1](../openapi/openapi.yaml). It describes a planned HTTP surface only; Phase 3 does not add authentication, controllers, payment routes, settlement endpoints, or operational API implementations.
+The normative contract is [OpenAPI 3.1](../openapi/openapi.yaml), which lists the
+HTTP routes implemented by the server.
 
 ## Contract boundaries
 
-- Successful responses use `{ ok: true, data, meta }`; failures use `{ ok: false, error, meta }`.
-- MongoDB `ObjectId`, Mongoose documents, and persistence-only fields are not exposed. Public IDs are opaque strings.
-- Monetary amounts are integer minor units with an ISO 4217-style three-letter currency code.
-- `POST /api/bridge/ingest` returns transport receipt acknowledgement only. Payment status and transactions are separate resources.
-- Bearer auth is a contract placeholder. The session endpoint accepts an opaque delegated identity assertion; the identity provider and token issuer are intentionally unspecified and no credential is persisted by the models.
-- Bridge uploads require bridge-scoped bearer authorization. The caller-supplied payload does not select the authenticated bridge identity.
+- Amounts are integer minor units with an uppercase three-letter currency code.
+- The browser creates and signs the canonical instruction and encrypts it with
+  RSA-OAEP-256 and AES-256-GCM. The server receives no plaintext PIN or
+  unencrypted instruction from the dashboard.
+- `POST /api/demo/send` validates the signed encrypted payload and durably
+  accepts it before mesh injection. A `202` means packet injection, not
+  settlement.
+- Bridge ingestion revalidates the encrypted instruction. Its packet result
+  distinguishes accepted, rejected, duplicate, and retryable outcomes.
+- `SETTLED` means the MongoDB transaction committed the debit, credit, and
+  transaction record atomically. Mesh delivery and upload receipt alone never
+  imply settlement.
+- MongoDB is authoritative. Redis coordinates concurrent work but is not
+  required for financial correctness.
 
-## Endpoint inventory
+## Development and production
 
-| Method and path                         | Purpose                                                  | Auth                            |
-| --------------------------------------- | -------------------------------------------------------- | ------------------------------- |
-| `POST /api/auth/sessions`               | Exchange a delegated assertion for a bearer session.     | Public assertion submission     |
-| `POST /api/users`                       | Register a user profile.                                 | Public; abuse controls required |
-| `POST /api/devices/register`            | Register a device and non-secret public-key metadata.    | Bearer                          |
-| `GET /api/devices/{deviceId}`           | Read authorized device metadata.                         | Bearer                          |
-| `GET /api/accounts`                     | List caller-visible accounts.                            | Bearer                          |
-| `GET /api/accounts/{accountId}`         | Read one authorized account summary.                     | Bearer                          |
-| `POST /api/payments`                    | Submit a payment intent contract.                        | Bearer                          |
-| `GET /api/payments/{instructionId}`     | Read intent status and related transaction if available. | Bearer                          |
-| `GET /api/transactions`                 | Read a caller-authorized, cursor-paginated history.      | Bearer                          |
-| `GET /api/transactions/{transactionId}` | Read one authorized final ledger outcome.                | Bearer                          |
-| `POST /api/bridge/ingest`               | Submit opaque packet envelopes and record receipt.       | Bridge bearer                   |
-| `GET /api/bridge/uploads/{uploadId}`    | Read upload processing status.                           | Bridge bearer                   |
-| `GET /health/live`                      | Process liveness.                                        | Public                          |
-| `GET /health/ready`                     | Dependency readiness.                                    | Public                          |
+The interactive dashboard, simulated mesh operations, account/transaction demo
+reads, bridge endpoints, and demo account seeding are development-only.
+Development bridge requests require both the configured bearer token and
+`X-SyncPay-Bridge-Device-Id`; the client-side default is a public local demo
+credential, not a secret. These endpoints are not mounted in production.
 
-Request/response schemas, status codes, security requirements, validation errors, and security notes are defined per operation in the OpenAPI file. Authentication provider selection, token lifecycle, authorization policy, and rate limits remain implementation decisions for a later phase.
+User authentication, production device registration, bridge provisioning, and
+UPI/NPCI or real-money processing are not implemented. The public-key endpoint,
+cryptographic payment validation endpoint, status routes, and health routes do
+not claim those capabilities.

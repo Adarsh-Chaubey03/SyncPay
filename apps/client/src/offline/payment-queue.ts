@@ -8,7 +8,7 @@ import { computeCiphertextHash } from '../crypto/payment-crypto.js';
 import { assertLocalPacketTransition, assertLocalPaymentTransition } from './payment-lifecycle.js';
 
 const DATABASE_NAME = 'syncpay-offline-payment-queue';
-const DATABASE_VERSION = 3; // Version 3 adds sync status tracking
+const DATABASE_VERSION = 4;
 const PACKETS_STORE = 'queuedPackets';
 const PAYMENTS_STORE = 'paymentLifecycle';
 const CONFIG_STORE = 'offlineConfig';
@@ -37,13 +37,27 @@ async function openDatabase(): Promise<IDBDatabase> {
   const database = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     let settled = false;
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const database = request.result;
       if (!database.objectStoreNames.contains(PACKETS_STORE)) {
         database.createObjectStore(PACKETS_STORE, { keyPath: 'packetId' });
       }
       const packets = request.transaction?.objectStore(PACKETS_STORE);
       if (!packets) throw new Error('INDEXED_DB_UPGRADE_FAILED');
+      if (event.oldVersion < 4) {
+        const cursorRequest = packets.openCursor();
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result;
+          if (!cursor) return;
+          const packet = cursor.value as Record<string, unknown>;
+          delete packet.syncStatus;
+          delete packet.syncAttempts;
+          delete packet.lastSyncAttempt;
+          delete packet.lastSyncError;
+          cursor.update(packet);
+          cursor.continue();
+        };
+      }
       if (!packets.indexNames.contains('instructionId')) {
         packets.createIndex('instructionId', 'instructionId', { unique: true });
       }
@@ -62,10 +76,7 @@ async function openDatabase(): Promise<IDBDatabase> {
       if (!packets.indexNames.contains('createdAt')) {
         packets.createIndex('createdAt', 'createdAt', { unique: false });
       }
-      // Version 3: Add sync status index
-      if (!packets.indexNames.contains('syncStatus')) {
-        packets.createIndex('syncStatus', 'syncStatus', { unique: false });
-      }
+      if (packets.indexNames.contains('syncStatus')) packets.deleteIndex('syncStatus');
       if (!database.objectStoreNames.contains(PAYMENTS_STORE)) {
         database.createObjectStore(PAYMENTS_STORE, { keyPath: 'instructionId' });
       }
@@ -302,58 +313,6 @@ export class OfflinePaymentQueue {
           }
         },
       ),
-    );
-  }
-
-  async updatePacketSync(
-    packetId: string,
-    update: {
-      syncStatus?: import('@syncpay/shared').SyncStatus;
-      status?: LocalPacketStatus;
-      syncAttempts?: number;
-      lastSyncAttempt?: string;
-      lastSyncError?: string;
-    },
-  ): Promise<void> {
-    await withDatabase((database) =>
-      withTransaction(database, [PACKETS_STORE, PAYMENTS_STORE], 'readwrite', async (transaction) => {
-        const packets = transaction.objectStore(PACKETS_STORE);
-        const packet = await requestResult<OfflineQueuedPacket | undefined>(packets.get(packetId));
-        if (!packet) throw new Error('PACKET_NOT_FOUND');
-
-        // Update sync metadata
-        if (update.syncStatus !== undefined) packet.syncStatus = update.syncStatus;
-        if (update.syncAttempts !== undefined) packet.syncAttempts = update.syncAttempts;
-        if (update.lastSyncAttempt !== undefined) packet.lastSyncAttempt = update.lastSyncAttempt;
-        if (update.lastSyncError !== undefined) packet.lastSyncError = update.lastSyncError;
-
-        // Update packet status if provided
-        if (update.status !== undefined && update.status !== packet.status) {
-          assertLocalPacketTransition(packet.status, update.status);
-          packet.status = update.status;
-
-          // Update lifecycle
-          const lifecycleStore = transaction.objectStore(PAYMENTS_STORE);
-          const lifecycle = await requestResult<LocalPaymentLifecycle | undefined>(
-            lifecycleStore.get(packet.instructionId),
-          );
-          if (lifecycle) {
-            if (
-              (update.status === 'TTL_EXPIRED' || update.status === 'DISCARDED') &&
-              lifecycle.status !== 'DISCARDED'
-            ) {
-              assertLocalPaymentTransition(lifecycle.status, 'DISCARDED');
-              lifecycle.status = 'DISCARDED';
-            }
-            lifecycle.packetStatus = update.status;
-            lifecycle.updatedAt = new Date().toISOString();
-            lifecycleStore.put(lifecycle);
-          }
-        }
-
-        packet.updatedAt = new Date().toISOString();
-        packets.put(packet);
-      }),
     );
   }
 

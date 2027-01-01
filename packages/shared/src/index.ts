@@ -23,11 +23,10 @@ export type LocalPacketStatus =
 export type LocalPaymentInstructionStatus =
   'CREATED' | 'SIGNED' | 'ENCRYPTED' | 'QUEUED' | 'DISCARDED';
 
-export type SyncStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED';
-
 export type OfflineQueuedPacket = {
   packetId: string;
   instructionId: string;
+  signingDeviceId?: string;
   ciphertextHash: string;
   ciphertextHashVersion: 2;
   encryptedEnvelope: import('./contracts/crypto.js').EncryptedEnvelope;
@@ -35,10 +34,6 @@ export type OfflineQueuedPacket = {
   hopCount: number;
   ttlRemaining: number;
   status: LocalPacketStatus;
-  syncStatus?: SyncStatus;
-  syncAttempts?: number;
-  lastSyncAttempt?: string;
-  lastSyncError?: string;
   createdAt: string;
   updatedAt: string;
   expiresAt: string;

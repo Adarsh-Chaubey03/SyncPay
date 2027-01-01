@@ -12,6 +12,10 @@ export class SimulatedDeviceRegistry {
 
   constructor(private readonly clock: DeviceClock = () => new Date()) {}
 
+  reset(): void {
+    this.devices.clear();
+  }
+
   register(input: RegisterSimulatedDeviceRequest): SimulatedDevice {
     const deviceId = input.deviceId.trim();
     if (!deviceId || deviceId.length > 128) throw new Error('INVALID_SIMULATED_DEVICE_ID');

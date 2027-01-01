@@ -41,7 +41,6 @@ The server test runner emits an existing `ts-jest` warning that `isolatedModules
 
 The branch remains local; no push or merge was performed.
 
-
 ## Remediation
 
 - Production-mode route mounting is disabled and covered by route-level regression tests.

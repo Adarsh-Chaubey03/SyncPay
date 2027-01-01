@@ -47,6 +47,18 @@ class MemoryMeshPacketRepository {
     return this.packets.get(packetId);
   }
 
+  async resetSimulation(): Promise<number> {
+    let reset = 0;
+    for (const packet of this.packets.values()) {
+      if (!packet.simulation || packet.status === 'UPLOAD_ACKNOWLEDGED') continue;
+      packet.simulation = undefined;
+      packet.status = 'INJECTED';
+      packet.updatedAt = new Date().toISOString();
+      reset += 1;
+    }
+    return reset;
+  }
+
   async listSimulationPackets(): Promise<MeshPacketSnapshot[]> {
     return [...this.packets.values()].filter((packet) => packet.simulation);
   }
@@ -286,8 +298,8 @@ describe('MeshSimulationService', () => {
       },
     });
     expect(repository.packets.get('packet-1')?.simulation?.forwardingHistory).toHaveLength(2);
-    expect((await service.collectBridgePackets('bridge-1'))).toHaveLength(1);
-    expect((await service.collectBridgePackets('bridge-2'))).toHaveLength(1);
+    expect(await service.collectBridgePackets('bridge-1')).toHaveLength(1);
+    expect(await service.collectBridgePackets('bridge-2')).toHaveLength(1);
   });
 
   it('collects bridge-held encrypted packets once without acknowledging or settling them', async () => {
@@ -310,6 +322,29 @@ describe('MeshSimulationService', () => {
       simulation: { collectedByBridgeIds: ['bridge-1'] },
     });
     expect(repository.packets.get('packet-1')?.status).not.toBe('UPLOAD_ACKNOWLEDGED');
+  });
+
+  it('resets simulated routes without restoring consumed TTL or affecting the ledger', async () => {
+    devices.connect('sender-1', 'relay-1');
+    await service.injectPacket('packet-1', 'sender-1');
+    await service.runGossipRound();
+
+    const result = await service.reset();
+
+    expect(result.packetsReset).toBe(1);
+    expect(repository.packets.get('packet-1')).toMatchObject({
+      status: 'INJECTED',
+      hopCount: 1,
+      ttlRemaining: 2,
+      simulation: undefined,
+    });
+    expect(devices.list()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ deviceId: 'phone-alice', role: 'SENDER' }),
+        expect.objectContaining({ deviceId: 'phone-bridge', role: 'BRIDGE' }),
+      ]),
+    );
+    expect(devices.list()).toHaveLength(7);
   });
 
   it('rejects non-bridge collection and returns packet state without encrypted payload', async () => {

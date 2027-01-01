@@ -9,7 +9,7 @@
     "lint": "eslint src tests",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "jest --runInBand",
-    "test:integration": "jest --runInBand tests/bridge-ingestion.integration.test.ts"
+    "test:integration": "corepack pnpm --filter @syncpay/shared build && tsx --test tests/bridge-ingestion.integration.ts"
   },
   "dependencies": {
     "@syncpay/shared": "workspace:*",

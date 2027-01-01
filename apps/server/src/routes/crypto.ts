@@ -89,7 +89,7 @@ export function createCryptoRouter(rsaKeys: RsaKeyManager, env: ServerEnvironmen
           },
           $setOnInsert: { deviceId: parsed.deviceId, ownerId: user._id },
         },
-        { upsert: true, new: true, runValidators: true },
+        { upsert: true, returnDocument: 'after', runValidators: true },
       ).exec();
       response.status(201).json({
         deviceId: device.deviceId,

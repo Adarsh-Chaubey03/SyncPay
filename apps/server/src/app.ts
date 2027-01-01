@@ -8,12 +8,12 @@ import { loadEnvironment } from './config/env.js';
 import { loadRsaKeyManager } from './crypto/rsa-key-manager.js';
 import { createCryptoRouter } from './routes/crypto.js';
 import { createMeshRouter } from './routes/mesh.js';
-import { createClientSyncRoutes } from './routes/client-sync.js';
 import { createStatusRoutes } from './routes/status.js';
 import { MeshSimulationService } from './services/mesh-simulation-service.js';
 import { BridgeIngestionService } from './services/bridge-ingestion-service.js';
 import { RedisCoordinator } from './services/redis-coordinator.js';
 import { createBridgeRouter } from './routes/bridge.js';
+import { createDemoRouter } from './routes/demo.js';
 import { AccountModel } from './models/account.model.js';
 import { TransactionModel } from './models/transaction.model.js';
 
@@ -35,20 +35,28 @@ export function createApp(
   if (env.NODE_ENV !== 'production') {
     const bridgeAuth = createBridgeAuth(env);
     app.use(createMeshRouter(meshSimulation));
-    app.use('/api/sync', createClientSyncRoutes({ rsaKeys, meshService: meshSimulation }));
     const redis = new RedisCoordinator(env.REDIS_URL);
     const bridgeService = new BridgeIngestionService({ rsaKeys, redis });
     app.use(createBridgeRouter(env, bridgeService));
+    app.use(createDemoRouter({ rsaKeys, meshService: meshSimulation, bridgeService }));
 
     app.get('/api/accounts', bridgeAuth, async (_request, response, next) => {
       try {
-        const accounts = await AccountModel.find().sort({ accountId: 1 }).exec();
+        const accounts = await AccountModel.find()
+          .populate<{ ownerId: { userId: string; displayName: string } }>(
+            'ownerId',
+            'userId displayName',
+          )
+          .sort({ accountId: 1 })
+          .exec();
         response.status(200).json({
           ok: true,
           data: {
             items: accounts.map((account) => ({
               accountId: account.accountId,
               vpa: account.vpa,
+              ownerUserId: account.ownerId.userId,
+              displayName: account.ownerId.displayName,
               currency: account.currency,
               balanceMinor: account.balanceMinor,
               status: account.status,
@@ -76,6 +84,7 @@ export function createApp(
           data: {
             accountId: account.accountId,
             vpa: account.vpa,
+            ownerUserId: account.ownerId.toString(),
             currency: account.currency,
             balanceMinor: account.balanceMinor,
             status: account.status,

@@ -183,7 +183,7 @@ describe('OfflinePaymentQueue', () => {
       ciphertextHashVersion: 2,
     });
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('syncpay-offline-payment-queue', 2);
+      const request = indexedDB.open('syncpay-offline-payment-queue', 4);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -191,6 +191,7 @@ describe('OfflinePaymentQueue', () => {
     expect(packets.index('instructionId').unique).toBe(true);
     expect(packets.index('ciphertextHash').unique).toBe(true);
     expect(packets.indexNames.contains('ttlRemaining')).toBe(true);
+    expect(packets.indexNames.contains('syncStatus')).toBe(false);
     database.close();
   });
 
